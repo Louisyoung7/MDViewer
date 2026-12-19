@@ -180,7 +180,7 @@ function parseMathBlocks(state: EditorState): MathBlock[] {
   const codeRanges: Array<[number, number]> = [];
   tree.iterate({
     enter(ref) {
-      if (ref.name === "FencedCode" || ref.name === "CodeBlock") {
+      if (ref.name === "FencedCode" || ref.name === "CodeBlock" || ref.name === "HTMLBlock") {
         codeRanges.push([ref.from, ref.to]);
         return false;
       }

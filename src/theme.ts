@@ -188,6 +188,12 @@ export const editorTheme = EditorView.theme(
       verticalAlign: "middle",
       padding: "2px 0",
     },
+    // 激活态的引用 SVG：单独占行显示在源码下方（inline widget + block 样式）
+    ".cm-md-image-below": {
+      display: "block",
+      width: "fit-content",
+      padding: "8px 0",
+    },
     ".cm-md-image": {
       display: "block",
       maxWidth: "100%",
@@ -198,6 +204,39 @@ export const editorTheme = EditorView.theme(
       color: "var(--fg-dim)",
       fontSize: "0.9em",
       fontStyle: "italic",
+    },
+
+    // ---- 内联 SVG ----
+    ".cm-md-svg": { cursor: "text", lineHeight: "1.3" },
+    ".cm-md-svg-block": {
+      display: "block",
+      boxSizing: "border-box",
+      width: "100%",
+      margin: "8px 0",
+      padding: "10px 12px",
+      borderRadius: "8px",
+      backgroundColor: "var(--code-bg)",
+      overflowX: "auto",
+      overflowY: "hidden",
+      color: "var(--fg)",
+    },
+    ".cm-md-svg-inline": {
+      display: "inline-block",
+      verticalAlign: "middle",
+      maxWidth: "100%",
+      padding: "2px 0",
+    },
+    // 解析失败 / 含危险内容时回退显示源码
+    ".cm-md-svg-error": {
+      whiteSpace: "pre-wrap",
+      wordBreak: "break-word",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
+      fontSize: "0.88em",
+      lineHeight: "1.55",
+      textAlign: "left",
+      cursor: "text",
+      borderLeft: "2px solid #e06c75",
     },
 
     // ---- 数学公式（KaTeX）----

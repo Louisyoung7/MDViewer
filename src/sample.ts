@@ -46,6 +46,46 @@ function greet(name: string): string {
 }
 \`\`\`
 
+### SVG 图形
+
+图片形式的 SVG 仍按图片加载（浏览器不会执行其中的脚本），点击后源码显示在图片上方并可编辑，图片继续显示：
+
+![SVG 图片](/md-demo.svg)
+
+<img src="/md-demo.svg" alt="HTML 图片">
+
+内联 SVG 在非编辑态渲染为图形，点击图形后原始源码显示在图形上方并可编辑，图形继续渲染；相同 id 的渐变会按实例隔离，不会串用；含脚本或外链的 SVG 会被拦截并回退显示源码：
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 140" width="520" height="140" role="img" aria-label="内联 SVG 渐变与裁剪示例">
+  <defs>
+    <linearGradient id="demo-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#61afef"/>
+      <stop offset="1" stop-color="#c678dd"/>
+    </linearGradient>
+    <clipPath id="demo-clip"><rect width="240" height="120" rx="16"/></clipPath>
+  </defs>
+  <rect width="240" height="120" fill="url(#demo-grad)" clip-path="url(#demo-clip)"/>
+  <text x="260" y="48" fill="currentColor" font-size="18">内联 SVG</text>
+  <text x="260" y="76" fill="currentColor" font-size="13" opacity="0.72">渐变 / clipPath / currentColor</text>
+  <circle cx="300" cy="108" r="12" fill="url(#demo-grad)"/>
+</svg>
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 96" width="520" height="96" role="img" aria-label="第二张同 id 渐变">
+  <defs>
+    <linearGradient id="demo-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#98c379"/>
+      <stop offset="1" stop-color="#e5c07b"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="72" rx="12" fill="url(#demo-grad)"/>
+  <text x="260" y="44" fill="currentColor" font-size="15">第二张同 id 渐变，不应串用</text>
+</svg>
+
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" onload="window.__mdSvgXss = 1">
+  <script>window.__mdSvgXss = 99;</script>
+  <rect width="200" height="60" fill="#e06c75"/>
+</svg>
+
 ### 公式
 
 行内公式：质能方程 $E = mc^2$，圆的面积 $S = \\pi r^2$；货币写法 $5 和 $10、行内代码 \`$x$\` 都不会被误判。

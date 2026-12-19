@@ -66,6 +66,39 @@ class HeadingAnchorWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+/** 引用图片是否指向 SVG（`.svg` 路径、带查询/锚点的 `.svg` 或 `data:image/svg+xml`） */
+function isSvgImageSource(...sources: string[]): boolean {
+  return sources.some((source) => {
+    const v = source.trim().toLowerCase();
+    if (v.startsWith("data:image/svg+xml")) return true;
+    return v.replace(/[?#].*$/, "").endsWith(".svg");
+  });
+}
+
+/**
+ * 激活态下的引用 SVG：源码保持可见可编辑，同时继续显示图片。
+ * 引用独占一行时给 widget 加下方块级样式（源码在上、图片在下）；
+ * 混排在文字中时图片紧跟引用语法之后。
+ * 注意：ViewPlugin 不允许 block widget，因此这里用 inline widget + CSS block 样式实现。
+ */
+function activeImageDecoration(
+  doc: EditorState["doc"],
+  from: number,
+  to: number,
+  alt: string,
+  src: string,
+  title: string,
+): Range<Decoration> {
+  const line = doc.lineAt(from);
+  const before = line.text.slice(0, from - line.from);
+  const after = line.text.slice(Math.min(to, line.to) - line.from);
+  const below = before.trim() === "" && after.trim() === "";
+  return Decoration.widget({
+    widget: new ImageWidget(alt, src, title, below),
+    side: 1,
+  }).range(to);
+}
+
 /** 解析 `![alt](src "title")`，失败返回 null（保持源码展示） */
 function parseImageSyntax(raw: string): { alt: string; src: string; title: string } | null {
   if (!raw.startsWith("![") || !raw.endsWith(")")) return null;
@@ -91,15 +124,49 @@ function parseImageSyntax(raw: string): { alt: string; src: string; title: strin
   return { alt, src, title };
 }
 
+/** 解析 HTML <img> 标签属性（仅用于单行独立 HTMLBlock，不渲染任意 HTML） */
+function parseHtmlImgTag(raw: string): { src: string; alt: string; title: string } | null {
+  if (!/^<\s*img\b/i.test(raw) || !/>$/.test(raw)) return null;
+  const body = raw.replace(/^<\s*img\b/i, "").replace(/\/?>\s*$/, "");
+  const attrs: Record<string, string> = {};
+  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body))) {
+    attrs[m[1].toLowerCase()] = (m[2] ?? m[3] ?? m[4] ?? "")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'");
+  }
+  const src = attrs.src?.trim();
+  if (!src) return null;
+  return { src, alt: attrs.alt ?? "", title: attrs.title ?? "" };
+}
+
 /** 行内图片 widget：懒加载、失败回退为替代文字 */
 class ImageWidget extends WidgetType {
-  constructor(readonly alt: string, readonly src: string, readonly title: string) { super(); }
+  constructor(
+    readonly alt: string,
+    readonly src: string,
+    readonly title: string,
+    readonly below = false,
+  ) {
+    super();
+  }
   eq(other: ImageWidget) {
-    return other.src === this.src && other.alt === this.alt && other.title === this.title;
+    return (
+      other.src === this.src &&
+      other.alt === this.alt &&
+      other.title === this.title &&
+      other.below === this.below
+    );
   }
   toDOM() {
     const wrap = document.createElement("span");
-    wrap.className = "cm-md-image-wrap";
+    wrap.className = this.below
+      ? "cm-md-image-wrap cm-md-image-below"
+      : "cm-md-image-wrap";
     const img = document.createElement("img");
     img.className = "cm-md-image";
     img.src = this.src;
@@ -473,20 +540,53 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
           if (!isContainer && !(name in CONTENT_STYLE)) return false;
         }
 
-        // ---- 图片：非编辑态整段替换为图片 widget（光标进入范围则露出源码）----
-        if (name === "Image") {
-          if (!touches(sel, nFrom, nTo)) {
-            const info = parseImageSyntax(state.sliceDoc(nFrom, nTo));
-            if (info) {
-              let src = info.src;
+        // ---- HTML 块：单行独立 <img> 渲染为图片（<svg> 块由 svgField 独立处理）----
+        if (name === "HTMLBlock") {
+          const firstLn = doc.lineAt(nFrom).number;
+          const lastLn = doc.lineAt(Math.max(nFrom, nTo - 1)).number;
+          if (firstLn === lastLn) {
+            const tag = parseHtmlImgTag(state.sliceDoc(nFrom, nTo).trim());
+            if (tag) {
+              let src = tag.src;
               if (host.resolveImageSrc) src = host.resolveImageSrc(src);
               if (!/^\s*javascript:/i.test(src)) {
+                if (!touches(sel, nFrom, nTo)) {
+                  out.push(
+                    Decoration.replace({
+                      widget: new ImageWidget(tag.alt, src, tag.title),
+                    }).range(nFrom, nTo),
+                  );
+                } else if (isSvgImageSource(tag.src, src)) {
+                  out.push(
+                    activeImageDecoration(doc, nFrom, nTo, tag.alt, src, tag.title),
+                  );
+                }
+              }
+            }
+          }
+          return false;
+        }
+
+        // ---- 图片：非编辑态整段替换为图片 widget（光标进入范围则露出源码）----
+        if (name === "Image") {
+          const info = parseImageSyntax(state.sliceDoc(nFrom, nTo));
+          if (info) {
+            let src = info.src;
+            if (host.resolveImageSrc) src = host.resolveImageSrc(src);
+            if (!/^\s*javascript:/i.test(src)) {
+              if (!touches(sel, nFrom, nTo)) {
                 out.push(
                   Decoration.replace({
                     widget: new ImageWidget(info.alt, src, info.title),
                   }).range(nFrom, nTo),
                 );
                 return false;
+              }
+              // 引用的 SVG：编辑态源码保留，图片继续显示在源码下方 / 后方
+              if (isSvgImageSource(info.src, src)) {
+                out.push(
+                  activeImageDecoration(doc, nFrom, nTo, info.alt, src, info.title),
+                );
               }
             }
           }

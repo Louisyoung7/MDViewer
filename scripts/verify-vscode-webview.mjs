@@ -1821,5 +1821,309 @@ const report = {};
   await page.close();
 }
 
+
+/* ================= 页面 10：内联 SVG 渲染与安全清洗 ================= */
+{
+  const { page, errors } = await newPage();
+  await page.setViewportSize({ width: 1360, height: 1200 });
+  const svgDoc = [
+    "# SVG 测试",
+    "",
+    "![图片 SVG](md-demo.svg)",
+    "",
+    '<img src="md-demo.svg" alt="HTML SVG">',
+    "",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">',
+    '  <defs>',
+    '    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">',
+    '      <stop offset="0" stop-color="#ff0000"/>',
+    '      <stop offset="1" stop-color="#0000ff"/>',
+    '    </linearGradient>',
+    '    <clipPath id="clip"><rect width="120" height="60"/></clipPath>',
+    '  </defs>',
+    '  <style>.label { fill: currentColor; } .cm-content { display: none; } #box { stroke: #00ff00; } :root { --svg-accent: #123456; }</style>',
+    '  <rect id="box" class="label" width="120" height="60" fill="url(#g)" clip-path="url(#clip)"/>',
+    '  <text class="label" x="10" y="35">A</text>',
+    '</svg>',
+    "",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">',
+    '  <defs><linearGradient id="g"><stop offset="0" stop-color="#00ff00"/></linearGradient></defs>',
+    '  <rect width="120" height="60" fill="url(#g)"/>',
+    '</svg>',
+    "",
+    "<div>",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><circle cx="20" cy="20" r="10" fill="#ffaa00"/></svg>',
+    "</div>",
+    "",
+    '行内 <svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="#00ff00"/></svg> 结束',
+    "",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" onload="window.__svgXss = 1">',
+    "  <script>window.__svgXss = 99;</script>",
+    '  <rect width="100" height="50" fill="red"/>',
+    "</svg>",
+    "",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><use href="https://evil.example/x.svg#a"/></svg>',
+    "",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect></svg>',
+    "",
+    "尾部正文",
+  ].join("\n");
+  await page.evaluate(
+    ({ text, settings }) => {
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "svg.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      );
+    },
+    { text: svgDoc, settings: defaultSettings },
+  );
+  await page.waitForTimeout(1200);
+
+  const initial = await page.evaluate(() => {
+    const blocks = [...document.querySelectorAll(".cm-md-svg-block")];
+    const rendered = blocks.filter((b) => b.dataset.svgRendered === "true");
+    const errorsEls = blocks.filter((b) => b.classList.contains("cm-md-svg-error"));
+    const infoOf = (b) => {
+      const sr = b.shadowRoot;
+      const svg = sr?.querySelector("svg");
+      const grad = sr?.querySelector("linearGradient");
+      const rect = sr?.querySelector("svg > rect");
+      const text = sr?.querySelector("text");
+      const clip = sr?.querySelector("clipPath");
+      return {
+        hasShadow: !!sr,
+        svgTag: svg?.tagName ?? null,
+        width: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
+        height: svg ? Math.round(svg.getBoundingClientRect().height) : 0,
+        gradId: grad?.getAttribute("id") ?? null,
+        clipId: clip?.getAttribute("id") ?? null,
+        rectFill: rect?.getAttribute("fill") ?? null,
+        clipAttr: rect?.getAttribute("clip-path") ?? null,
+        boxStroke: rect ? getComputedStyle(rect).stroke : null,
+        textFill: text ? getComputedStyle(text).fill : null,
+        svgColor: svg ? getComputedStyle(svg).color : null,
+        svgAccent: svg ? getComputedStyle(svg).getPropertyValue("--svg-accent").trim() : null,
+        styleCount: sr ? sr.querySelectorAll("style").length : 0,
+      };
+    };
+    return {
+      renderedCount: rendered.length,
+      totalBlocks: blocks.length,
+      renderInfo: rendered.map(infoOf),
+      inlineInfo: (() => {
+        const inline = document.querySelector(".cm-md-svg-inline");
+        const svg = inline?.shadowRoot?.querySelector("svg");
+        return {
+          exists: !!inline,
+          rendered: inline?.dataset.svgRendered === "true",
+          width: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
+          height: svg ? Math.round(svg.getBoundingClientRect().height) : 0,
+          lineText: inline?.closest(".cm-line")?.textContent ?? null,
+        };
+      })(),
+      imgs: [...document.querySelectorAll(".cm-md-image")].map((i) => ({
+        src: i.getAttribute("src"),
+        naturalWidth: i.naturalWidth,
+      })),
+      xss: window.__svgXss ?? null,
+      contentDisplay: getComputedStyle(document.querySelector(".cm-content")).display,
+      rawSvgLines: [...document.querySelectorAll(".cm-line")].filter(
+        (l) => l.textContent.includes("<svg") && !l.querySelector(".cm-md-svg-error"),
+      ).length,
+      doc: window.__editor.view.state.doc.toString(),
+    };
+  });
+
+  // 滚到底部检查被拦截 / 解析失败的 SVG 回退（回退为原始源码）
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const doc = v.state.doc.toString();
+    v.dispatch({ selection: { anchor: doc.indexOf("尾部正文") }, scrollIntoView: true });
+  });
+  await page.waitForTimeout(700);
+  const blocked = await page.evaluate(() => {
+    const errorsEls = [...document.querySelectorAll(".cm-md-svg-error")];
+    return {
+      errorCount: errorsEls.length,
+      errorTexts: errorsEls.map((b) => ({
+        text: b.textContent.slice(0, 60),
+        error: b.dataset.svgError ?? null,
+        hasShadow: !!b.shadowRoot,
+      })),
+      xss: window.__svgXss ?? null,
+    };
+  });
+  // 回到顶部，保证后面的点击用例从第一张 SVG 开始
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const doc = v.state.doc.toString();
+    v.dispatch({ selection: { anchor: doc.indexOf("# SVG 测试") }, scrollIntoView: true });
+  });
+  await page.waitForTimeout(700);
+
+  // 点击第一张 SVG：光标进入该块露出源码，源码显示在图形上方，图形继续渲染；移开后恢复纯图形
+  const firstPoint = await page.evaluate(() => {
+    const b = document.querySelector(".cm-md-svg-rendered");
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.left + 40, y: r.top + 30 };
+  });
+  if (firstPoint) await page.mouse.click(firstPoint.x, firstPoint.y);
+  await page.waitForTimeout(400);
+  const afterClick = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const pos = v.state.selection.main.head;
+    const sourceLine = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("linearGradient"),
+    );
+    const activeWidget = document.querySelector(".cm-md-svg-block.cm-md-svg-rendered");
+    const srcRect = sourceLine?.getBoundingClientRect();
+    const widgetRect = activeWidget?.getBoundingClientRect();
+    return {
+      line: v.state.doc.lineAt(pos).number,
+      lineText: v.state.doc.lineAt(pos).text.slice(0, 70),
+      renderedCount: document.querySelectorAll(".cm-md-svg-rendered").length,
+      sourceVisible: !!sourceLine,
+      activeRendered: activeWidget?.dataset.svgRendered === "true",
+      codeAboveSvg: !!srcRect && !!widgetRect && srcRect.top < widgetRect.top,
+      docUnchanged: v.state.doc.toString().length,
+    };
+  });
+
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const doc = v.state.doc.toString();
+    v.dispatch({ selection: { anchor: doc.indexOf("# SVG 测试") } });
+  });
+  await page.waitForTimeout(700);
+  const restored = await page.evaluate(() => ({
+    renderedCount: document.querySelectorAll(".cm-md-svg-rendered").length,
+    errorCount: document.querySelectorAll(".cm-md-svg-error").length,
+  }));
+
+  // 编辑 SVG 源码后离开：按新源码重新渲染（stop-color 变更会反映到 shadow 内）
+  const edited = await page.evaluate(async () => {
+    const v = window.__editor.view;
+    const doc = v.state.doc.toString();
+    const start = doc.indexOf("<svg xmlns");
+    v.dispatch({ selection: { anchor: start } });
+    const idx = doc.indexOf("#ff0000");
+    v.dispatch({ changes: { from: idx, to: idx + 7, insert: "#00ffff" } });
+    v.dispatch({ selection: { anchor: 0 } });
+    return { docHasCyan: v.state.doc.toString().includes("#00ffff") };
+  });
+  await page.waitForTimeout(700);
+  const afterEdit = await page.evaluate(() => {
+    const b = document.querySelector(".cm-md-svg-rendered");
+    const stop = b?.shadowRoot?.querySelector("stop");
+    return {
+      stopColor: stop?.getAttribute("stop-color") ?? null,
+      renderedCount: document.querySelectorAll(".cm-md-svg-rendered").length,
+    };
+  });
+
+  // 引用形式 SVG（Markdown 图片引用 / 独立 HTML <img>）：点击后源码在上方，图片继续渲染
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const doc = v.state.doc.toString();
+    v.dispatch({ selection: { anchor: doc.indexOf("# SVG 测试") }, scrollIntoView: true });
+  });
+  await page.waitForTimeout(500);
+  const refImageInfo = async (kind) => {
+    const clickPoint = await page.evaluate((kind) => {
+      const img = [...document.querySelectorAll(".cm-md-image")].find((i) =>
+        kind === "md" ? i.alt === "图片 SVG" : i.alt === "HTML SVG",
+      );
+      if (!img) return null;
+      img.scrollIntoView({ block: "center" });
+      const r = img.getBoundingClientRect();
+      return { x: r.left + 40, y: r.top + 24 };
+    }, kind);
+    if (!clickPoint) return null;
+    await page.waitForTimeout(150);
+    const freshPoint = await page.evaluate((kind) => {
+      const img = [...document.querySelectorAll(".cm-md-image")].find((i) =>
+        kind === "md" ? i.alt === "图片 SVG" : i.alt === "HTML SVG",
+      );
+      if (!img) return null;
+      const r = img.getBoundingClientRect();
+      return { x: r.left + 40, y: r.top + 24 };
+    }, kind);
+    if (freshPoint) await page.mouse.click(freshPoint.x, freshPoint.y);
+    await page.waitForTimeout(400);
+    return page.evaluate((kind) => {
+      const sourceText = kind === "md" ? "![图片 SVG](md-demo.svg)" : '<img src="md-demo.svg" alt="HTML SVG">';
+      const sourceLine = [...document.querySelectorAll(".cm-line")].find((l) =>
+        l.textContent.includes(sourceText),
+      );
+      const below = document.querySelector(".cm-md-image-below");
+      const img = below?.querySelector("img");
+      const textRectOf = (line) => {
+        if (!line) return null;
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let top = Infinity;
+        let bottom = -Infinity;
+        let found = false;
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (!n.textContent.trim()) continue;
+          if (n.parentElement?.closest(".cm-md-image-wrap")) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const r = range.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          top = Math.min(top, r.top);
+          bottom = Math.max(bottom, r.bottom);
+          found = true;
+        }
+        return found ? { top, bottom } : null;
+      };
+      const textRect = textRectOf(sourceLine);
+      const wrapRect = below?.getBoundingClientRect();
+      const v = window.__editor.view;
+      return {
+        line: v.state.doc.lineAt(v.state.selection.main.head).number,
+        sourceVisible: !!sourceLine,
+        belowCount: document.querySelectorAll(".cm-md-image-below").length,
+        imageCount: document.querySelectorAll(".cm-md-image").length,
+        imageRendered: (img?.naturalWidth ?? 0) > 0,
+        codeAboveImage: !!textRect && !!wrapRect && textRect.bottom <= wrapRect.top + 1,
+        docUnchanged: v.state.doc.toString().includes('alt="HTML SVG"'),
+      };
+    }, kind);
+  };
+  const refMdImage = await refImageInfo("md");
+  const refHtmlImage = await refImageInfo("html");
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const doc = v.state.doc.toString();
+    v.dispatch({ selection: { anchor: doc.indexOf("尾部正文") }, scrollIntoView: true });
+  });
+  await page.waitForTimeout(500);
+  const refSvgRestored = await page.evaluate(() => ({
+    imageCount: document.querySelectorAll(".cm-md-image").length,
+    belowCount: document.querySelectorAll(".cm-md-image-below").length,
+  }));
+  report.refSvg = { refMdImage, refHtmlImage, refSvgRestored };
+
+  report.inlineSvg = {
+    initial,
+    blocked,
+    afterClick,
+    restored,
+    edited,
+    afterEdit,
+    errors,
+  };
+  await page.close();
+}
+
 console.log(JSON.stringify(report, null, 2));
 await browser.close();
