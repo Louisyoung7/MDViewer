@@ -24,6 +24,8 @@ export interface EditorHost {
   copyText?: (text: string) => void | Promise<void>;
   /** 保存粘贴/拖入的图片，返回相对当前文档的路径；独立 Web 无此能力 */
   saveImage?: (input: ImageSaveInput) => Promise<string>;
+  /** 向用户展示轻提示（锚点不存在、复制成功等）；未提供时静默忽略 */
+  notify?: (message: string) => void;
 }
 
 export function openExternalLink(url: string, host: EditorHost): boolean {

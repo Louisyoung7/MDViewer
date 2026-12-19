@@ -579,6 +579,41 @@ await page.waitForTimeout(200);
   report.standaloneMath = { sampleMath, inlineReveal, inlineRestored, errors };
 }
 
+/* ================= 新增：独立 Web 锚点链接跳转 ================= */
+{
+  await page.click("#btn-reset");
+  await page.waitForTimeout(300);
+  const box = await page.evaluate(() => {
+    const el = [...document.querySelectorAll(".cm-md-link")].find((e) =>
+      e.textContent.includes("为什么这样更快"),
+    );
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  if (box) await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(350);
+  const standaloneAnchorJump = await page.evaluate((clicked) => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.selection.main.head);
+    const expectedLine =
+      v.state.doc
+        .toString()
+        .split("\n")
+        .findIndex((t) => t === "## 为什么这样更快") + 1;
+    return {
+      clicked,
+      line: line.number,
+      expectedLine,
+      lineText: line.text,
+      scrolled: v.scrollDOM.scrollTop > 0,
+      anchorWidgets: document.querySelectorAll(".cm-md-anchor").length,
+      toastHidden: document.getElementById("toast").hidden,
+    };
+  }, !!box);
+  report.standaloneAnchors = { standaloneAnchorJump, errors };
+}
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");

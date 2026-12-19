@@ -44,6 +44,8 @@ const widthHint = document.getElementById("width-hint")!;
 /** 在 VS Code webview 中：走宿主同步；否则：独立 Web 模式（本地文件闭环 + 草稿） */
 const vscodeApi = getVsCodeApi();
 const vscodeHost = vscodeApi ? createVsCodeHost(vscodeApi) : undefined;
+/** 编辑器宿主：在 VS Code 桥接之上补一层统一轻提示（独立 Web 同样生效） */
+const editorHost = { ...(vscodeHost ?? {}), notify: (message: string) => showToast(message) };
 
 let currentLine = 1;
 let debounce: number | undefined;
@@ -74,7 +76,7 @@ currentFileName = draft?.name ?? "未命名.md";
 const editor = createEditor({
   parent: editorWrap,
   doc: initialDoc,
-  host: vscodeHost,
+  host: editorHost,
   onChange: (doc, update) => {
     bridge?.handleLocalUpdate(doc, update);
     if (fileManager) fileManager.noteChange();

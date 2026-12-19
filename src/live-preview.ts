@@ -22,6 +22,7 @@ import { StateField, type EditorSelection, type EditorState, type Extension, typ
 import type { SyntaxNode } from "@lezer/common";
 import { copyTextToClipboard, isSafeLink, openExternalLink, type EditorHost } from "./host";
 import { findInlineMathInLine, MathWidget, mathBlocksOf } from "./math";
+import { headingAnchorsOf, parseAnchorHref, resolveAnchor } from "./anchors";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
@@ -66,6 +67,37 @@ class LangBadge extends WidgetType {
     });
     wrap.appendChild(btn);
     return wrap;
+  }
+  ignoreEvent() { return true; }
+}
+
+/** 标题右侧的锚点按钮：悬停标题时显示，点击复制 `#slug` 到剪贴板 */
+class HeadingAnchorWidget extends WidgetType {
+  constructor(readonly slug: string, readonly host: EditorHost) {
+    super();
+  }
+  eq(other: HeadingAnchorWidget) {
+    return other.slug === this.slug;
+  }
+  toDOM() {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cm-md-anchor";
+    btn.title = `复制链接 #${this.slug}`;
+    btn.setAttribute("aria-label", `复制锚点链接 #${this.slug}`);
+    btn.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>' +
+      '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
+    btn.addEventListener("click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const ok = await copyTextToClipboard(`#${this.slug}`, this.host);
+      this.host.notify?.(ok ? `已复制锚点链接 #${this.slug}` : "复制失败");
+    });
+    return btn;
   }
   ignoreEvent() { return true; }
 }
@@ -312,18 +344,72 @@ function linkUrlOf(state: EditorState, node: SyntaxNode): string | null {
   return m ? m[1].trim() : null;
 }
 
+interface LinkTarget {
+  url: string;
+  from: number;
+  to: number;
+}
+
 /** 光标位置的祖先链里是否有可打开的链接（含自动链接） */
-function findLinkAt(state: EditorState, pos: number): string | null {
+function findLinkAt(state: EditorState, pos: number): LinkTarget | null {
   const node = syntaxTree(state).resolveInner(pos, -1);
   for (let n: SyntaxNode | null = node; n; n = n.parent) {
     if (n.name === "Image") return null;
-    if (n.name === "Link") return linkUrlOf(state, n);
+    if (n.name === "Link") {
+      const url = linkUrlOf(state, n);
+      return url ? { url, from: n.from, to: n.to } : null;
+    }
     if (n.name === "URL" || n.name === "Autolink") {
       const raw = state.sliceDoc(n.from, n.to).trim().replace(/^<|>$/g, "");
-      if (isSafeLink(raw)) return raw;
+      if (isSafeLink(raw)) return { url: raw, from: n.from, to: n.to };
     }
   }
   return null;
+}
+
+/**
+ * 点击坐标是否真的落在链接可见文字上。
+ * posAtCoords 在行内空白处会把位置吸附到行首/行尾，整行只有链接时会误判为点中链接；
+ * 这里取链接节点实际渲染文字的矩形（宽度随文字长度变化），空白区域不响应跳转。
+ */
+function isPointOnLinkText(
+  view: EditorView,
+  from: number,
+  to: number,
+  x: number,
+  y: number,
+): boolean {
+  try {
+    const start = view.domAtPos(from, 1);
+    const end = view.domAtPos(to, -1);
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    for (const rect of Array.from(range.getClientRects())) {
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        return true;
+      }
+    }
+  } catch {
+    // 位置映射失败时保守处理：不触发跳转，保留正常光标定位
+  }
+  return false;
+}
+
+/** 跳转到文内锚点：定位光标到标题行并把标题滚动到视口上方；不存在时给出提示 */
+function jumpToAnchor(view: EditorView, href: string, host: EditorHost): void {
+  const heading = resolveAnchor(view.state, href);
+  if (!heading) {
+    const frag = parseAnchorHref(href) ?? href.replace(/^#/, "");
+    host.notify?.(`未找到锚点：#${frag}`);
+    return;
+  }
+  view.dispatch({
+    selection: { anchor: heading.from },
+    effects: EditorView.scrollIntoView(heading.from, { y: "start", yMargin: 24 }),
+  });
+  view.focus();
 }
 
 function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
@@ -349,6 +435,7 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
 
   const tree = syntaxTree(state);
   const mathBlocks = mathBlocksOf(state);
+  const headingAnchors = new Map(headingAnchorsOf(state).map((h) => [h.from, h]));
 
   for (const { from, to } of view.visibleRanges) {
     // ---- 数学公式：先收集禁止解析 `$` 的范围（代码/URL/块级公式），再扫描可见行的行内公式 ----
@@ -439,7 +526,17 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
         // ---- 块级标题 ----
         const hMatch = /^(ATXHeading|SetextHeading)([1-6])$/.exec(name);
         if (hMatch) {
-          addLineClass(doc.lineAt(nFrom).number, `cm-md-h cm-md-h${hMatch[2]}`);
+          const line = doc.lineAt(nFrom);
+          addLineClass(line.number, `cm-md-h cm-md-h${hMatch[2]}`);
+          const anchor = headingAnchors.get(line.from);
+          if (anchor) {
+            out.push(
+              Decoration.widget({
+                widget: new HeadingAnchorWidget(anchor.slug, host),
+                side: 1,
+              }).range(line.to),
+            );
+          }
           return;
         }
 
@@ -666,14 +763,33 @@ export function createLivePreview(host: EditorHost): Extension {
     { decorations: (v) => v.decorations },
   );
 
-  // Ctrl/Cmd + 点击链接：交给 host.openLink（默认 window.open，协议白名单校验）
+  // 链接点击：
+  // - 文内锚点 `[xx](#标题)`：渲染态直接点击即跳转；任何状态 Ctrl/Cmd+点击都跳转
+  // - 外部链接：Ctrl/Cmd + 点击，交给 host.openLink（默认 window.open，协议白名单校验）
   const linkClickHandler = EditorView.domEventHandlers({
     mousedown(event, view) {
-      if (event.button !== 0 || !(event.metaKey || event.ctrlKey)) return false;
+      if (event.button !== 0) return false;
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (pos == null) return false;
-      const url = findLinkAt(view.state, pos);
-      if (!url || !openExternalLink(url, host)) return false;
+      const link = findLinkAt(view.state, pos);
+      if (!link) return false;
+      // 只有真正点到链接文字才触发；点击同一行空白处保持普通光标 / 选区行为
+      if (!isPointOnLinkText(view, link.from, link.to, event.clientX, event.clientY)) {
+        return false;
+      }
+      const modifier = event.metaKey || event.ctrlKey;
+      const isAnchor = parseAnchorHref(link.url) !== null;
+
+      if (isAnchor) {
+        const rendered = !touches(view.state.selection, link.from, link.to);
+        if (!modifier && !rendered) return false;
+        event.preventDefault();
+        jumpToAnchor(view, link.url, host);
+        return true;
+      }
+
+      if (!modifier) return false;
+      if (!openExternalLink(link.url, host)) return false;
       event.preventDefault();
       return true;
     },

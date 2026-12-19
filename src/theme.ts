@@ -131,6 +131,38 @@ export const editorTheme = EditorView.theme(
     ".cm-md-h4": { fontSize: "1.06em" },
     ".cm-md-h5, .cm-md-h6": { fontSize: "1em" },
 
+    // ---- 标题锚点按钮：仅在悬停标题行（或键盘聚焦）时出现，不占布局 ----
+    ".cm-md-anchor": {
+      position: "absolute",
+      right: "-30px",
+      top: "50%",
+      transform: "translateY(-50%)",
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "22px",
+      height: "22px",
+      padding: "0",
+      border: "0",
+      borderRadius: "4px",
+      background: "transparent",
+      color: "var(--fg-dim)",
+      cursor: "pointer",
+      opacity: "0",
+      transition: "opacity 120ms ease",
+    },
+    ".cm-md-h:hover .cm-md-anchor, .cm-md-anchor:focus-visible": { opacity: "1" },
+    ".cm-md-anchor:hover": {
+      color: "var(--accent)",
+      backgroundColor: "var(--panel-hover)",
+    },
+    ".cm-md-anchor svg": {
+      width: "13px",
+      height: "13px",
+      display: "block",
+      pointerEvents: "none",
+    },
+
     // ---- 行内语义 ----
     ".cm-md-strong": { fontWeight: "700", color: "var(--fg-strong)" },
     ".cm-md-em": { fontStyle: "italic" },

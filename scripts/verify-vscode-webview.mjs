@@ -1081,5 +1081,288 @@ const report = {};
   await page.close();
 }
 
+/* ================= 页面 8：锚点链接与标题导航 ================= */
+{
+  const { page, errors } = await newPage();
+  const anchorDoc = [
+    "# 顶部标题",
+    "",
+    "跳到[中文标题](#快速开始)，重复[第二处](#重复标题-1)，编码[路径](#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B)，失效[不存在](#没有这个标题)，外链[链接](https://example.com)。",
+    "",
+    "[单独链接](#快速开始)",
+    "",
+    ...Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 行填充文本。`),
+    "",
+    "## 快速开始",
+    "",
+    "这里是快速开始正文。",
+    "",
+    "## 重复标题",
+    "",
+    "第一个重复标题的正文。",
+    "",
+    "## 重复标题",
+    "",
+    "第二个重复标题的正文。",
+    "",
+    "## C++ 与 ROS2！",
+    "",
+  ].join("\n");
+  await page.evaluate(
+    ({ text, settings }) => {
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "anchors.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      );
+    },
+    { text: anchorDoc, settings: defaultSettings },
+  );
+  await page.waitForTimeout(450);
+
+  const linkBox = (label) =>
+    page.evaluate((label) => {
+      const el = [...document.querySelectorAll(".cm-md-link")].find(
+        (e) => e.textContent.trim() === label,
+      );
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, label);
+  const resetTop = async () => {
+    await page.evaluate(() => {
+      const v = window.__editor.view;
+      v.dispatch({ selection: { anchor: 0 } });
+      v.scrollDOM.scrollTop = 0;
+    });
+    await page.waitForTimeout(300);
+  };
+  const selectionLine = () =>
+    page.evaluate(() => {
+      const v = window.__editor.view;
+      const line = v.state.doc.lineAt(v.state.selection.main.head);
+      return { line: line.number, lineText: line.text, scrolled: v.scrollDOM.scrollTop > 0 };
+    });
+
+  const initial = await page.evaluate(() => ({
+    anchorTitles: [...document.querySelectorAll(".cm-md-anchor")].map((b) => b.title),
+    anchorTextEmpty: [...document.querySelectorAll(".cm-md-anchor")].every(
+      (b) => b.textContent === "",
+    ),
+  }));
+
+  // 1) 渲染态点击中文锚点链接
+  let box = await linkBox("中文标题");
+  if (box) await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(350);
+  const clickChinese = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.selection.main.head);
+    const headingLine =
+      v.state.doc.toString().split("\n").findIndex((t) => t === "## 快速开始") + 1;
+    return {
+      line: line.number,
+      lineText: line.text,
+      headingLine,
+      scrolled: v.scrollDOM.scrollTop > 0,
+      anchorTitles: [...document.querySelectorAll(".cm-md-anchor")].map((b) => b.title),
+    };
+  });
+
+  // 2) 重复标题：链接 #重复标题-1 命中第二个同名标题
+  await resetTop();
+  box = await linkBox("第二处");
+  if (box) await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(350);
+  const clickDuplicate = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.selection.main.head);
+    const dupLines = v.state.doc
+      .toString()
+      .split("\n")
+      .map((t, i) => (t === "## 重复标题" ? i + 1 : 0))
+      .filter(Boolean);
+    return { line: line.number, lineText: line.text, dupLines };
+  });
+
+  // 3) URL 编码锚点（%E5%BF%AB...）解码后同样命中
+  await resetTop();
+  box = await linkBox("路径");
+  if (box) await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(350);
+  const clickEncoded = await selectionLine();
+
+  // 3.5) 点击热区只跟随链接文字：整行只有链接时，点行内空白处不跳转，仍可定位 / 拖选；点文字才跳
+  await resetTop();
+  const linkGeometry = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find(
+      (l) => l.textContent.trim() === "单独链接",
+    );
+    const link = line?.querySelector(".cm-md-link");
+    if (!line || !link) return null;
+    const lr = line.getBoundingClientRect();
+    const kr = link.getBoundingClientRect();
+    return {
+      lineText: line.textContent,
+      lineRight: lr.right,
+      lineY: lr.top + lr.height / 2,
+      lineWidth: lr.width,
+      linkLeft: kr.left,
+      linkY: kr.top + kr.height / 2,
+      linkCenterX: kr.left + kr.width / 2,
+      linkWidth: kr.width,
+    };
+  });
+  let blankClick = null;
+  let dragSelection = null;
+  let linkTextClick = null;
+  if (linkGeometry) {
+    const { lineRight, lineY, lineWidth, linkLeft, linkY, linkCenterX, linkWidth } =
+      linkGeometry;
+    // 点该行远右侧空白：不跳转，正常把光标放到这一行
+    await page.mouse.click(lineRight - 20, lineY);
+    await page.waitForTimeout(250);
+    blankClick = await page.evaluate(() => {
+      const v = window.__editor.view;
+      const line = v.state.doc.lineAt(v.state.selection.main.head);
+      return {
+        line: line.number,
+        lineText: line.text,
+        scrolled: v.scrollDOM.scrollTop > 0,
+        empty: v.state.selection.main.empty,
+      };
+    });
+    // 从行尾空白拖到行首：得到真实选区，而不是触发链接跳转
+    await resetTop();
+    await page.mouse.move(lineRight - 20, lineY);
+    await page.mouse.down();
+    await page.mouse.move(linkLeft + 2, linkY, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    dragSelection = await page.evaluate(() => {
+      const v = window.__editor.view;
+      const sel = v.state.selection.main;
+      const line = v.state.doc.lineAt(sel.head);
+      return {
+        line: line.number,
+        empty: sel.empty,
+        selected: v.state.sliceDoc(sel.from, sel.to),
+        lineText: line.text,
+      };
+    });
+    // 点链接文字本身：正常跳转
+    await resetTop();
+    await page.mouse.click(linkCenterX, linkY);
+    await page.waitForTimeout(300);
+    linkTextClick = await page.evaluate(() => {
+      const v = window.__editor.view;
+      const line = v.state.doc.lineAt(v.state.selection.main.head);
+      const headingLine =
+        v.state.doc.toString().split("\n").findIndex((t) => t === "## 快速开始") + 1;
+      return { line: line.number, headingLine };
+    });
+    linkGeometry.linkWidth = linkWidth;
+    linkGeometry.lineWidth = lineWidth;
+  }
+
+  // 4) 编辑态（光标在链接节点内，露出源码）：普通点击不跳，Ctrl+点击跳转
+  await resetTop();
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const pos = v.state.doc.toString().indexOf("中文标题") + 1;
+    v.dispatch({ selection: { anchor: pos } });
+  });
+  await page.waitForTimeout(250);
+  const editingState = await page.evaluate(() => {
+    const line = window.__editor.view.state.doc.line(3);
+    return { lineText: line.text, showsSource: line.text.includes("[中文标题](#快速开始)") };
+  });
+  box = await linkBox("中文标题");
+  if (box) await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(250);
+  const plainClickActive = await selectionLine();
+  box = await linkBox("中文标题");
+  if (box) {
+    await page.keyboard.down("Control");
+    await page.mouse.click(box.x, box.y);
+    await page.keyboard.up("Control");
+  }
+  await page.waitForTimeout(350);
+  const ctrlClickActive = await selectionLine();
+
+  // 5) 失效锚点：不移动光标，toast 给出提示
+  await resetTop();
+  box = await linkBox("不存在");
+  if (box) await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(150);
+  const deadAnchor = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.selection.main.head);
+    const toast = document.getElementById("toast");
+    return { line: line.number, toast: toast.textContent, toastHidden: toast.hidden };
+  });
+
+  // 6) 悬停标题显示锚点按钮，点击复制 #slug
+  await resetTop();
+  const hoverPoint = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("顶部标题"),
+    );
+    const r = line.getBoundingClientRect();
+    return { x: r.left + 30, y: r.top + r.height / 2 };
+  });
+  await page.mouse.move(hoverPoint.x, hoverPoint.y);
+  await page.waitForTimeout(250);
+  const hoverHeading = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("顶部标题"),
+    );
+    const btn = line?.querySelector(".cm-md-anchor");
+    if (!btn) return null;
+    const r = btn.getBoundingClientRect();
+    return {
+      opacity: getComputedStyle(btn).opacity,
+      title: btn.title,
+      textContent: btn.textContent,
+      box: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+    };
+  });
+  if (hoverHeading) await page.mouse.click(hoverHeading.box.x, hoverHeading.box.y);
+  await page.waitForTimeout(200);
+  const copyAnchor = await page.evaluate(() => ({
+    copied: window.__hostMessages.filter((m) => m.type === "copyText").at(-1) ?? null,
+    toast: document.getElementById("toast").textContent,
+    toastHidden: document.getElementById("toast").hidden,
+  }));
+
+  report.anchors = {
+    initial,
+    clickChinese,
+    clickDuplicate,
+    clickEncoded,
+    linkHitArea: {
+      geometry: linkGeometry,
+      blankClick,
+      dragSelection,
+      linkTextClick,
+    },
+    editingState,
+    plainClickActive,
+    ctrlClickActive,
+    deadAnchor,
+    hoverHeading,
+    copyAnchor,
+    errors,
+  };
+  await page.close();
+}
+
 console.log(JSON.stringify(report, null, 2));
 await browser.close();
