@@ -1014,6 +1014,33 @@ const report = {};
     ),
   }));
 
+  // 多行公式常见写法：上下空行、行中闭合符、引用块；未闭合不应吞掉后文
+  const mathVariants = {};
+  for (const [name, text] of Object.entries({
+    blankLines: "$$\n\na = b\n\n$$",
+    blankBetween: "$$\na = b\n\nc = d\n$$",
+    closeWithTag: "$$\na = b\n$$ \\tag{1}",
+    closeInline: "$$\na = b $$ \\tag{1}",
+    textWithCircledDigit:
+      "$$\n\nT_s=\\frac{1}{R_B}=\\frac{1}{2000}=0.5\\ \\text{ms}\\qquad\\text{公式①}\n\n$$",
+    quoted: "> $$\n> a = b\n> $$",
+    unclosed: "$$\na = b\n\n正文\n\n# 下一节\n",
+  })) {
+    await page.evaluate((doc) => {
+      const v = window.__editor.view;
+      v.dispatch({
+        changes: { from: 0, to: v.state.doc.length, insert: doc },
+        selection: { anchor: 0 },
+      });
+    }, text);
+    await page.waitForTimeout(300);
+    mathVariants[name] = await page.evaluate(() => ({
+      blocks: document.querySelectorAll(".cm-md-math-block").length,
+      katex: document.querySelectorAll(".cm-md-math-block .katex").length,
+      errors: document.querySelectorAll(".cm-md-math-error").length,
+    }));
+  }
+
   // 无公式文档首屏不加载 KaTeX；滚动到公式后才懒加载并渲染
   const lazyPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   const lazyErrors = [];
@@ -1088,6 +1115,7 @@ const report = {};
     afterLeaveInline,
     afterBlockClick,
     afterLeaveBlock,
+    mathVariants,
     lazy: { before: lazyBefore, after: lazyAfter, errors: lazyErrors },
     errors,
   };
@@ -2898,6 +2926,117 @@ const report = {};
         opened: imageOpen?.kind === "image" && imageOpen?.hasShadowImg === true && imageOpen?.imgNaturalW > 0,
         closedByBackdrop: afterImageClose === true,
       },
+    },
+    errors,
+  };
+  await page.close();
+}
+
+/* ================= 页面 13：表格增强（内联格式 / 命令回写 / 撤销） ================= */
+{
+  const { page, errors } = await newPage();
+  const tableDoc = [
+    "# 表格增强", "",
+    "| 名称 | 值 | 备注 |",
+    "| :--- | :---: | ---: |",
+    "| **粗体** | `code` | [链接](https://example.com) |",
+    "| *斜体* | ~~删除线~~ | 普通 |",
+    "| $T_s=1/R_B$ | $B_{2ASK}=2f_s$ | $\\sigma_n^2=n_0B$ |",
+    "| 第三行 | x | y |",
+    "尾部正文",
+  ].join("\n");
+  await page.evaluate(({ text, settings }) => window.postMessage({
+    type: "init", text, fileName: "table.md",
+    resourceBase: location.origin + "/", resourceRoot: location.origin + "/",
+    dirty: false, settings,
+  }, "*"), { text: tableDoc, settings: defaultSettings });
+  await page.waitForTimeout(800); // KaTeX 动态 chunk 首次加载
+
+  const initial = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    katex: document.querySelectorAll(".cm-md-table .katex").length,
+    mathErrors: document.querySelectorAll(".cm-md-table .cm-md-math-error").length,
+    strong: document.querySelectorAll(".cm-md-table strong").length,
+    em: document.querySelectorAll(".cm-md-table em").length,
+    code: document.querySelectorAll(".cm-md-table code").length,
+    del: document.querySelectorAll(".cm-md-table del").length,
+    links: [...document.querySelectorAll(".cm-md-table a")].map((a) => a.getAttribute("href")),
+    aligns: [...document.querySelectorAll(".cm-md-table th")].map((e) => getComputedStyle(e).textAlign),
+    editCount: window.__hostMessages.filter((m) => m.type === "edit").length,
+  }));
+
+  // 点击单元格进入就地编辑：表格常驻渲染，编辑提交走宿主增量回写
+  const cellPoint = await page.evaluate(() => {
+    const td = document.querySelector('.cm-md-table td[data-row="1"][data-col="1"]');
+    if (!td) return null;
+    const r = td.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(cellPoint.x, cellPoint.y);
+  await page.waitForTimeout(180);
+  const editing = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    editors: document.querySelectorAll(".cm-md-table-cell-editor").length,
+    editorText: document.querySelector(".cm-md-table-cell-editor")?.textContent,
+    otherKatex: document.querySelectorAll(".cm-md-table .katex").length,
+    tools: document.querySelectorAll(".cm-md-table-tools-btn").length,
+  }));
+
+  await page.locator(".cm-md-table-cell-editor").fill("宿主编辑值");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  const committed = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    editors: document.querySelectorAll(".cm-md-table-cell-editor").length,
+    hasText: window.__editor.view.state.doc.toString().includes("宿主编辑值"),
+    edits: window.__hostMessages.filter((m) => m.type === "edit"),
+  }));
+
+  await page.click("#btn-table-menu");
+  await page.click('[data-table-action="col-right"]');
+  await page.waitForTimeout(180);
+  const afterCol = await page.evaluate(() => ({
+    header: window.__editor.view.state.doc.toString().split("\n")[2],
+    doc: window.__editor.view.state.doc.toString(),
+    cursor: window.__editor.view.state.selection.main.head,
+    edits: window.__hostMessages.filter((m) => m.type === "edit"),
+  }));
+
+  // 宿主回放同一真值：文档一致、不产生回声 edit、光标保留
+  const expected = afterCol.doc;
+  await page.evaluate((text) => window.postMessage({ type: "update", text }, "*"), expected);
+  await page.waitForTimeout(180);
+  const remote = await page.evaluate((text) => ({
+    docMatches: window.__editor.view.state.doc.toString() === text,
+    editCount: window.__hostMessages.filter((m) => m.type === "edit").length,
+    cursor: window.__editor.view.state.selection.main.head,
+  }), expected);
+
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(180);
+  const afterUndo = await page.evaluate(() => ({
+    header: window.__editor.view.state.doc.toString().split("\n")[2],
+    docUnchangedFromRemote: window.__editor.view.state.doc.toString() !== window.__hostMessages.at(-1)?.text,
+  }));
+
+  report.webviewTable = {
+    initial,
+    editing,
+    committed: { tables: committed.tables, editors: committed.editors, hasText: committed.hasText, editCount: committed.edits.length },
+    colEditChanges: afterCol.edits.at(-1)?.changes?.length ?? 0,
+    remote,
+    afterUndo,
+    checks: {
+      inlineRendered: initial.strong === 1 && initial.em === 1 && initial.code === 1 && initial.del === 1 &&
+        initial.links.includes("https://example.com") && initial.aligns.join(",") === "left,center,right",
+      mathRendered: initial.katex === 3 && initial.mathErrors === 0,
+      clickEditsInPlace: editing.tables === 1 && editing.editors === 1 && editing.editorText === "`code`" &&
+        editing.otherKatex === 3 && editing.tools === 1,
+      cellEditWrittenBack: committed.tables === 1 && committed.editors === 0 && committed.hasText &&
+        committed.edits.length === 1,
+      colWrittenBack: afterCol.header.split("|").length === 6 && afterCol.edits.length > 0,
+      remoteNoEcho: remote.docMatches && remote.editCount === afterCol.edits.length && remote.cursor === afterCol.cursor,
+      undoRestored: afterUndo.header.split("|").length === 5,
     },
     errors,
   };

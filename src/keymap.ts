@@ -5,6 +5,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { deleteMarkupBackward } from "@codemirror/lang-markdown";
 import { insertLink, toggleInline } from "./format";
 import { codeContentRange, findCodeBlockAt } from "./code-block";
+import { tableNavigateCell } from "./table";
 
 /** 光标是否在围栏代码块内（MUST 返回当前节点） */
 function inCodeBlock(state: EditorState, pos: number): boolean {
@@ -239,8 +240,9 @@ export const markdownKeymap: readonly KeyBinding[] = [
   { key: "Backspace", run: codeAwareBackspace },
   { key: "Delete", run: guardCodeDelete },
   { key: "Enter", run: continueMarkdownBlock },
-  { key: "Tab", run: indentListMore },
-  { key: "Shift-Tab", run: indentListLess },
+  // 表格内 Tab / Shift-Tab 先在单元格间跳转（并露出源码），否则回退列表缩进
+  { key: "Tab", run: (view) => tableNavigateCell(view, 1) || indentListMore(view) },
+  { key: "Shift-Tab", run: (view) => tableNavigateCell(view, -1) || indentListLess(view) },
   { key: "Mod-b", run: (view) => (toggleInline(view, "**"), true) },
   { key: "Mod-i", run: (view) => (toggleInline(view, "*"), true) },
   { key: "Mod-k", run: (view) => (insertLink(view), true) },

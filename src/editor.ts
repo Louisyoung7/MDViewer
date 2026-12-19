@@ -27,6 +27,7 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 
 import { createLivePreview, tableField } from "./live-preview";
+import { tableClickHandler } from "./table";
 import { mathField, mathClickHandler } from "./math";
 import { svgField } from "./svg";
 import { mermaidField, mermaidClickHandler, mermaidThemePlugin } from "./mermaid";
@@ -72,6 +73,7 @@ export function createEditor(opts: CreateEditorOptions) {
   const liveExtensions = [
     createLivePreview(opts.host ?? {}),
     tableField,
+    tableClickHandler,
     mathField,
     mathClickHandler,
     svgField,

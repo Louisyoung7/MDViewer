@@ -18,6 +18,7 @@ import {
   insertTable,
   exportMarkdown,
 } from "./format";
+import { commitActiveTableCell, configureTableCommands, openTableMenu } from "./table";
 
 const editorWrap = document.getElementById("editor")!;
 const outlineBody = document.getElementById("outline-body")!;
@@ -47,6 +48,7 @@ const vscodeApi = getVsCodeApi();
 const vscodeHost = vscodeApi ? createVsCodeHost(vscodeApi) : undefined;
 /** 编辑器宿主：在 VS Code 桥接之上补一层统一轻提示（独立 Web 同样生效） */
 const editorHost = { ...(vscodeHost ?? {}), notify: (message: string) => showToast(message) };
+configureTableCommands(editorHost);
 
 let currentLine = 1;
 let debounce: number | undefined;
@@ -125,6 +127,7 @@ function jumpToLine(line: number) {
 }
 
 function replaceDoc(doc: string) {
+  commitActiveTableCell(view);
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: doc },
     selection: { anchor: 0 },
@@ -136,6 +139,8 @@ function replaceDoc(doc: string) {
 }
 
 function setMode(mode: Mode, persist = true) {
+  // 表格单元格就地编辑时，切模式前先把未提交文本写回源码
+  commitActiveTableCell(view);
   editor.setMode(mode);
   modeLive.classList.toggle("active", mode === "live");
   modeSource.classList.toggle("active", mode === "source");
@@ -150,6 +155,7 @@ function resetToSample() {
 }
 
 function saveCurrent() {
+  commitActiveTableCell(view);
   if (fileManager) void fileManager.save();
   else bridge?.save();
 }
@@ -601,8 +607,14 @@ const formatActions: Record<string, () => void> = {
 
 document.querySelectorAll<HTMLButtonElement>("[data-format]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    commitActiveTableCell(view);
     formatActions[btn.dataset.format ?? ""]?.();
   });
+});
+// 表格操作菜单（行/列/对齐）：命令本身由 src/table.ts 统一实现
+document.getElementById("btn-table-menu")!.addEventListener("click", (e) => {
+  e.stopPropagation();
+  openTableMenu(view, e.currentTarget as HTMLElement);
 });
 
 /* ---------------- 搜索 / 导出 / 更多菜单 ---------------- */

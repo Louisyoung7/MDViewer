@@ -152,6 +152,139 @@ report.tableEdit.whileEditingWidgets = tableWhileEditing;
 report.tableEdit.ok = report.tableEdit.cells.some((t) => t.includes("NEW C++"));
 void tableEdit;
 
+/* ================= 表格增强 M7：内联格式 / Tab 导航 / 行列命令 ================= */
+{
+  const tableDoc = [
+    "# 表格增强", "",
+    "| 名称 | 值 | 备注 |",
+    "| :--- | :---: | ---: |",
+    "| **粗体** | `code` | [链接](https://example.com) |",
+    "| *斜体* | ~~删除线~~ | 普通 |",
+    "| $T_s=1/R_B$ | $B_{2ASK}=2f_s$ | $\\sigma_n^2=n_0B$ |",
+    "| 第三行 | x | y |",
+    "尾部正文",
+  ].join("\n");
+  await page.evaluate((text) => {
+    const v = window.__editor.view;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: { anchor: 0 } });
+  }, tableDoc);
+  await page.waitForTimeout(550); // KaTeX 首次加载是异步的
+
+  const inline = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    katex: document.querySelectorAll(".cm-md-table .katex").length,
+    mathErrors: document.querySelectorAll(".cm-md-table .cm-md-math-error").length,
+    strong: document.querySelectorAll(".cm-md-table strong").length,
+    em: document.querySelectorAll(".cm-md-table em").length,
+    code: document.querySelectorAll(".cm-md-table code").length,
+    del: document.querySelectorAll(".cm-md-table del").length,
+    links: [...document.querySelectorAll(".cm-md-table a")].map((a) => ({ text: a.textContent, href: a.getAttribute("href") })),
+    aligns: [...document.querySelectorAll(".cm-md-table th")].map((e) => getComputedStyle(e).textAlign),
+    tools: document.querySelectorAll(".cm-md-table-tools-btn").length,
+  }));
+
+  // 点击单元格进入就地编辑：表格保持渲染，只有该格显示源码输入框
+  const cellPoint = await page.evaluate(() => {
+    const td = document.querySelector('.cm-md-table td[data-row="1"][data-col="1"]');
+    if (!td) return null;
+    const r = td.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(cellPoint.x, cellPoint.y);
+  await page.waitForTimeout(150);
+  const editing = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    editors: document.querySelectorAll(".cm-md-table-cell-editor").length,
+    editorText: document.querySelector(".cm-md-table-cell-editor")?.textContent,
+    otherKatex: document.querySelectorAll(".cm-md-table .katex").length,
+    otherStrong: document.querySelectorAll(".cm-md-table strong").length,
+    tools: document.querySelectorAll(".cm-md-table-tools-btn").length,
+  }));
+
+  // Tab 在单元格间移动编辑焦点，Shift+Tab 回退
+  await page.keyboard.press("Tab");
+  const tabEditor = await page.evaluate(() => ({
+    editors: document.querySelectorAll(".cm-md-table-cell-editor").length,
+    text: document.querySelector(".cm-md-table-cell-editor")?.textContent,
+  }));
+  await page.keyboard.press("Shift+Tab");
+  const shiftEditor = await page.evaluate(() => document.querySelector(".cm-md-table-cell-editor")?.textContent);
+
+  // Enter 提交：写回源码、表格仍渲染、其它格公式保留
+  await page.locator(".cm-md-table-cell-editor").fill("就地编辑值");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(250);
+  const committed = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    editors: document.querySelectorAll(".cm-md-table-cell-editor").length,
+    docLine: window.__editor.view.state.doc.toString().split("\n")[4],
+    strong: document.querySelectorAll(".cm-md-table strong").length,
+    katex: document.querySelectorAll(".cm-md-table .katex").length,
+  }));
+
+  // 编辑态下直接点扩展命令：表格常驻、不必先退出编辑
+  await page.mouse.click(cellPoint.x, cellPoint.y);
+  await page.waitForTimeout(120);
+  const beforeCmd = await page.evaluate(() => window.__editor.view.state.doc.toString());
+  await page.click("#btn-table-menu");
+  await page.click('[data-table-action="row-below"]');
+  await page.waitForTimeout(180);
+  const afterCmd = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    lines: window.__editor.view.state.doc.toString().split("\n").length,
+    doc: window.__editor.view.state.doc.toString(),
+  }));
+
+  // 顶栏表格菜单：右加列 / 居中对齐 / 删列 / 删行
+  const clickAction = async (action) => {
+    await page.click("#btn-table-menu");
+    await page.click(`[data-table-action="${action}"]`);
+    await page.waitForTimeout(90);
+    return page.evaluate(() => window.__editor.view.state.doc.toString());
+  };
+  const afterCol = await clickAction("col-right");
+  const afterAlign = await clickAction("align-center");
+  const afterColDelete = await clickAction("col-delete");
+  const afterRowDelete = await clickAction("row-delete");
+
+  await page.click('[data-format="undo"]');
+  const afterUndo = await page.evaluate(() => window.__editor.view.state.doc.toString());
+
+  // 源码模式是显式的源码编辑路径：表格源码可见
+  await page.click("#mode-source");
+  await page.waitForTimeout(150);
+  const sourceMode = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) => l.textContent.includes("| 名称 |")),
+  }));
+  await page.click("#mode-live");
+  await page.waitForTimeout(150);
+
+  const restored = await page.evaluate(() => ({
+    tables: document.querySelectorAll(".cm-md-table").length,
+    strong: document.querySelectorAll(".cm-md-table strong").length,
+    cells: [...document.querySelectorAll(".cm-md-table tr")].map((tr) => tr.cells.length),
+  }));
+  report.tableEnhance = {
+    inline,
+    mathRendered: inline.katex === 3 && inline.mathErrors === 0,
+    clickEditsInPlace: editing.tables === 1 && editing.editors === 1 &&
+      editing.editorText === "`code`" && editing.otherKatex === 3 && editing.otherStrong === 1 && editing.tools === 1,
+    tabMovesEditor: tabEditor.editors === 1 && tabEditor.text !== editing.editorText &&
+      shiftEditor === editing.editorText,
+    commitWritesSource: committed.tables === 1 && committed.editors === 0 &&
+      committed.docLine.includes("就地编辑值") && committed.strong === 1 && committed.katex === 3,
+    commandDuringEdit: afterCmd.tables === 1 && afterCmd.lines === beforeCmd.split("\n").length + 1,
+    sourceModeShowsMarkdown: sourceMode.tables === 0 && sourceMode.sourceVisible,
+    colAdded: afterCol.split("\n")[2].split("|").length > afterCmd.doc.split("\n")[2].split("|").length,
+    alignedCenter: afterAlign.includes(":---:"),
+    colDeleted: afterColDelete.split("\n")[2].split("|").length < afterCol.split("\n")[2].split("|").length,
+    rowDeleted: afterRowDelete.split("\n").length < afterColDelete.split("\n").length,
+    undoRestored: afterUndo !== afterRowDelete,
+    restored,
+  };
+}
+
 /* ================= 新增：图片 / 链接 / 代码复制 / 搜索 ================= */
 await page.evaluate(() => {
   document.getElementById("settings-menu").hidden = true;
@@ -1159,6 +1292,44 @@ await page.waitForTimeout(200);
   await page.click("#btn-reset");
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.waitForTimeout(200);
+}
+
+/* ================= 独立 Web：多行公式边界写法 ================= */
+{
+  const variantPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  const variantErrors = [];
+  variantPage.on("pageerror", (e) => variantErrors.push("PAGEERROR: " + e.message));
+  variantPage.on("console", (m) => {
+    if (m.type() === "error") variantErrors.push("CONSOLE: " + m.text());
+  });
+  await variantPage.goto("http://127.0.0.1:5173/", { waitUntil: "networkidle" });
+  const variants = {};
+  for (const [name, text] of Object.entries({
+    blankLines: "$$\n\na = b\n\n$$",
+    blankBetween: "$$\na = b\n\nc = d\n$$",
+    closeWithTag: "$$\na = b\n$$ \\tag{1}",
+    closeInline: "$$\na = b $$ \\tag{1}",
+    textWithCircledDigit:
+      "$$\n\nT_s=\\frac{1}{R_B}=\\frac{1}{2000}=0.5\\ \\text{ms}\\qquad\\text{公式①}\n\n$$",
+    quoted: "> $$\n> a = b\n> $$",
+    unclosed: "$$\na = b\n\n正文\n\n# 下一节\n",
+  })) {
+    await variantPage.evaluate((doc) => {
+      const v = window.__editor.view;
+      v.dispatch({
+        changes: { from: 0, to: v.state.doc.length, insert: doc },
+        selection: { anchor: 0 },
+      });
+    }, text);
+    await variantPage.waitForTimeout(300);
+    variants[name] = await variantPage.evaluate(() => ({
+      blocks: document.querySelectorAll(".cm-md-math-block").length,
+      katex: document.querySelectorAll(".cm-md-math-block .katex").length,
+      errors: document.querySelectorAll(".cm-md-math-error").length,
+    }));
+  }
+  report.standaloneMathVariants = { variants, errors: variantErrors };
+  await variantPage.close();
 }
 
 console.log(JSON.stringify(report, null, 2));

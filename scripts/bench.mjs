@@ -151,6 +151,57 @@ const result = { label, timestamp: new Date().toISOString() };
 result.doc3000 = await runDoc(3000);
 result.doc12000 = await runDoc(12000);
 
+/* ---------------- 大表格（60 行，含内联格式）交互性能 ---------------- */
+result.tableLarge = await page.evaluate(async () => {
+  const v = window.__editor.view;
+  window.__editor.setMode("live");
+  const rows = ["| 列 A | 列 B | 列 C |", "| :--- | :---: | ---: |"];
+  for (let i = 1; i <= 60; i++) {
+    rows.push(`| **行${i}** | \`c${i}\` | [链接${i}](https://example.com) |`);
+  }
+  const docText = `# 大表格\n\n${rows.join("\n")}\n\n尾部正文\n`;
+  const t0 = performance.now();
+  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: docText }, selection: { anchor: 0 } });
+  const setDocMs = performance.now() - t0;
+
+  const pos = v.state.doc.toString().indexOf("行1");
+  v.dispatch({ selection: { anchor: pos } });
+  const cursor = [];
+  for (let i = 0; i < 30; i++) {
+    const t = performance.now();
+    v.dispatch({ selection: { anchor: Math.min(v.state.doc.length, pos + i * 3) } });
+    cursor.push(performance.now() - t);
+  }
+
+  // 连续 5 次「下方插入行」：测菜单命令 + 源码回写 + 重建 decoration 的同步耗时
+  const cmd = [];
+  for (let i = 0; i < 5; i++) {
+    document.getElementById("btn-table-menu").click();
+    const t = performance.now();
+    document.querySelector('[data-table-action="row-below"]').click();
+    cmd.push(performance.now() - t);
+  }
+
+  const stats = (arr) => {
+    const a = [...arr].sort((x, y) => x - y);
+    return {
+      p50: +a[Math.floor(a.length * 0.5)].toFixed(3),
+      p95: +a[Math.floor(a.length * 0.95)].toFixed(3),
+      max: +a[a.length - 1].toFixed(3),
+    };
+  };
+  // 光标移出表格，等一帧让 widget 恢复，确认大表格确实走渲染路径
+  v.dispatch({ selection: { anchor: 0 } });
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return {
+    rows: 60,
+    setDocMs: +setDocMs.toFixed(3),
+    cursor: stats(cursor),
+    commands: stats(cmd),
+    tables: document.querySelectorAll(".cm-md-table").length,
+  };
+});
+
 /* ---------------- Mermaid：首次渲染 / 缓存命中渲染 ---------------- */
 result.mermaidDev = await page.evaluate(async () => {
   const v = window.__editor.view;

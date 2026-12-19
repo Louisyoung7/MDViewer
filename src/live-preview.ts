@@ -33,6 +33,7 @@ import {
 } from "./code-block";
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 import { createPreviewButton } from "./preview-window";
+import { openTableMenu, renderTableInline } from "./table";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
@@ -224,16 +225,37 @@ class TableWidget extends WidgetType {
     return JSON.stringify(other.rows) === JSON.stringify(this.rows) &&
       JSON.stringify(other.aligns) === JSON.stringify(this.aligns);
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     wrap.className = "cm-md-table-wrap";
+    // 悬停出现的操作按钮：打开行列 / 对齐菜单，不改变光标与文档
+    const tools = document.createElement("div");
+    tools.className = "cm-md-table-tools";
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    menuBtn.className = "cm-md-table-tools-btn";
+    menuBtn.title = "表格操作";
+    menuBtn.textContent = "⋯";
+    menuBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+    menuBtn.addEventListener("mousedown", (e) => e.preventDefault());
+    menuBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openTableMenu(view, menuBtn);
+    });
+    tools.appendChild(menuBtn);
+    wrap.appendChild(tools);
+
     const table = document.createElement("table");
     table.className = "cm-md-table";
     this.rows.forEach((cells, ri) => {
       const tr = document.createElement("tr");
       cells.forEach((cell, ci) => {
         const el = document.createElement(ri === 0 ? "th" : "td");
-        el.textContent = cell.trim();
+        // tableClickHandler 用行列索引把点击映射到源码单元格
+        el.dataset.row = String(ri);
+        el.dataset.col = String(ci);
+        renderTableInline(el, cell.trim());
         const align = this.aligns[ci];
         if (align) el.style.textAlign = align;
         tr.appendChild(el);
@@ -243,7 +265,8 @@ class TableWidget extends WidgetType {
     wrap.appendChild(table);
     return wrap;
   }
-  ignoreEvent() { return true; }
+  /** 必须返回 false：返回 true 会让 CM 在 eventBelongsToEditor 里丢掉 mousedown，点击处理器收不到 */
+  ignoreEvent() { return false; }
 }
 
 /** 无序列表的 "-" 在非编辑态渲染成圆点（Obsidian / Typora 观感） */
@@ -1004,14 +1027,11 @@ interface TableData {
   to: number;
   rows: string[][];
   aligns: Align[];
-  /** 表格内容被编辑过但尚未重新解析 */
-  dirty: boolean;
 }
 
 interface TableState {
   tables: TableData[];
   deco: DecorationSet;
-  active: boolean[];
 }
 
 function tableFromNode(state: EditorState, node: SyntaxNode): TableData {
@@ -1024,11 +1044,10 @@ function tableFromNode(state: EditorState, node: SyntaxNode): TableData {
     to: doc.line(lastLn).to,
     rows,
     aligns,
-    dirty: false,
   };
 }
 
-/** 全文档扫描表格（只在初始化、表格结构变化或离开被编辑的表格时调用） */
+/** 全文档扫描表格（初始化、表格语法真正变化时调用） */
 function collectTables(state: EditorState): TableData[] {
   const tables: TableData[] = [];
   const tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state);
@@ -1043,30 +1062,11 @@ function collectTables(state: EditorState): TableData[] {
   return tables;
 }
 
-function isTableActive(table: TableData, state: EditorState): boolean {
-  const doc = state.doc;
-  const from = Math.min(table.from, doc.length);
-  const to = Math.min(Math.max(table.from, table.to - 1), doc.length);
-  const firstLn = doc.lineAt(from).number;
-  const lastLn = doc.lineAt(to).number;
-  for (const r of state.selection.ranges) {
-    const a = doc.lineAt(r.from).number;
-    const b = doc.lineAt(r.to).number;
-    if (b >= firstLn && a <= lastLn) return true;
-  }
-  return false;
-}
-
-function computeActive(tables: TableData[], state: EditorState): boolean[] {
-  return tables.map((t) => isTableActive(t, state));
-}
-
-function buildTableDeco(state: EditorState, tables: TableData[], active: boolean[]): DecorationSet {
+/** 表格始终渲染为 HTML widget：单元格就地编辑由 src/table.ts 管理，不再因光标进入而露出源码 */
+function buildTableDeco(state: EditorState, tables: TableData[]): DecorationSet {
   const doc = state.doc;
   const out: Range<Decoration>[] = [];
-  for (let i = 0; i < tables.length; i++) {
-    const t = tables[i];
-    if (active[i] || t.dirty) continue;
+  for (const t of tables) {
     const from = Math.min(t.from, doc.length);
     const to = Math.min(t.to, doc.length);
     if (to <= from) continue;
@@ -1077,22 +1077,12 @@ function buildTableDeco(state: EditorState, tables: TableData[], active: boolean
   return Decoration.set(out, true);
 }
 
-function rebuildTables(
-  state: EditorState,
-  tables: TableData[],
-  active = computeActive(tables, state),
-): TableState {
-  return { tables, deco: buildTableDeco(state, tables, active), active };
+function rebuildTables(state: EditorState, tables: TableData[]): TableState {
+  return { tables, deco: buildTableDeco(state, tables) };
 }
 
 function scanTables(state: EditorState): TableState {
   return rebuildTables(state, collectTables(state));
-}
-
-function sameActive(a: boolean[], b: boolean[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
 }
 
 function isTouched(table: TableData, ranges: Array<[number, number]>): boolean {
@@ -1105,64 +1095,31 @@ function isTouched(table: TableData, ranges: Array<[number, number]>): boolean {
 export const tableField = StateField.define<TableState>({
   create: (state) => scanTables(state),
   update(value, tr) {
-    if (tr.docChanged) {
-      const ranges: Array<[number, number]> = [];
-      let tableLikeInsert = false;
-      tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
-        if (toB > fromB) {
-          // 扫描完整插入区间，避免长文档整篇插入时遗漏 4000 字符之后的表格
-          const text = tr.newDoc.sliceString(fromB, toB);
-          if (/(?:^|\n)\s*\|[^\n]*\|/.test(text)) tableLikeInsert = true;
-        }
-      });
-      tr.changes.iterChangedRanges((fromA, toA) => {
-        ranges.push([fromA, toA]);
-      });
-
-      // 插入/粘贴了整行表格语法：结构可能新增，直接重建一次
-      if (tableLikeInsert) return scanTables(tr.state);
-
-      if (value.tables.some((t) => isTouched(t, ranges))) {
-        // 改动碰到表格：若光标已不在对应表内（程序化改动/跨表删除）则重建；
-        // 否则只是表内编辑，标记 dirty、先跳过该表 widget，离开时再统一重建
-        const inactiveTouched = value.tables.some(
-          (t) => isTouched(t, ranges) && !isTableActive(t, tr.state),
-        );
-        if (inactiveTouched) return scanTables(tr.state);
-        const tables = value.tables
-          .map((t) => ({
-            ...t,
-            from: tr.changes.mapPos(t.from, 1),
-            to: tr.changes.mapPos(t.to, -1),
-            dirty: t.dirty || isTouched(t, ranges),
-          }))
-          .filter((t) => t.to > t.from);
-        return rebuildTables(tr.state, tables);
+    if (!tr.docChanged) return value;
+    const ranges: Array<[number, number]> = [];
+    let tableLikeInsert = false;
+    tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+      if (toB > fromB) {
+        const text = tr.newDoc.sliceString(fromB, toB);
+        if (/(?:^|\n)\s*\|[^\n]*\|/.test(text)) tableLikeInsert = true;
       }
+    });
+    tr.changes.iterChangedRanges((fromA, toA) => ranges.push([fromA, toA]));
 
-      // 普通编辑（不在任何表格内）：只映射区间与已有 decoration
-      const tables = value.tables
-        .map((t) => ({
-          ...t,
-          from: tr.changes.mapPos(t.from, 1),
-          to: tr.changes.mapPos(t.to, -1),
-        }))
-        .filter((t) => t.to > t.from);
-      const active = computeActive(tables, tr.state);
-      if (sameActive(active, value.active)) {
-        return { tables, deco: value.deco.map(tr.changes), active };
-      }
-      return rebuildTables(tr.state, tables, active);
-    }
+    // 新增/粘贴整段表格语法：结构变化，全文重扫
+    if (tableLikeInsert) return scanTables(tr.state);
 
-    // 仅选区变化
-    const active = computeActive(value.tables, tr.state);
-    // 离开一张 dirty 表：此时才重新解析，把编辑结果反映到 widget
-    if (value.tables.some((t, i) => t.dirty && !active[i])) {
-      return scanTables(tr.state);
-    }
-    if (sameActive(active, value.active)) return value;
-    return rebuildTables(tr.state, value.tables, active);
+    // 表格源码真的变了：重扫以反映新内容（单元格编辑提交也走这里）
+    if (value.tables.some((t) => isTouched(t, ranges))) return scanTables(tr.state);
+
+    // 表格外的编辑：映射区间、复用 decoration
+    const tables = value.tables
+      .map((t) => ({ ...t, from: tr.changes.mapPos(t.from, 1), to: tr.changes.mapPos(t.to, -1) }))
+      .filter((t) => t.to > t.from);
+    return {
+      tables,
+      deco: value.deco.map(tr.changes),
+    };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
