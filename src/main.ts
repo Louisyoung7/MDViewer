@@ -2,6 +2,7 @@ import "./style.css";
 import { undo, redo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { createEditor, type Mode } from "./editor";
+import { attachImagePaste } from "./image-paste";
 import { FileManager, readDraft } from "./file";
 import { extractHeadings, Outline } from "./outline";
 import { SAMPLE, stressDoc } from "./sample";
@@ -91,6 +92,7 @@ const editor = createEditor({
 });
 
 const view = editor.view;
+attachImagePaste(view, { host: vscodeHost ?? {}, onStatus: showToast });
 
 // 独立模式初始光标放在第 2 行（空行），首屏保持干净的渲染态；
 // VS Code 模式下光标由桥接在 init 时按上次状态/默认位置设置。

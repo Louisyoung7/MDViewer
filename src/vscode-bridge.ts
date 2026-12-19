@@ -9,7 +9,7 @@
 import { redo, undo } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
-import type { EditorHost } from "./host";
+import type { EditorHost, ImageSaveInput } from "./host";
 import type {
   EditorSettings,
   HostToWebviewMessage,
@@ -62,9 +62,42 @@ export function resolveImageSrcWithBase(src: string, base: string, root: string 
   }
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export function createVsCodeHost(api: VsCodeApi): VsCodeHost {
   let base = "";
   let root: string | null = null;
+  let imageSeq = 0;
+  const pendingImages = new Map<
+    string,
+    { resolve: (path: string) => void; reject: (err: Error) => void; timer: number }
+  >();
+
+  window.addEventListener("message", (event: MessageEvent) => {
+    const msg = event.data as HostToWebviewMessage | undefined;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "imageSaved") {
+      const pending = pendingImages.get(msg.requestId);
+      if (!pending) return;
+      pendingImages.delete(msg.requestId);
+      window.clearTimeout(pending.timer);
+      pending.resolve(msg.relativePath);
+    } else if (msg.type === "imageError") {
+      const pending = pendingImages.get(msg.requestId);
+      if (!pending) return;
+      pendingImages.delete(msg.requestId);
+      window.clearTimeout(pending.timer);
+      pending.reject(new Error(msg.message));
+    }
+  });
+
   return {
     setResourceBase(nextBase, nextRoot) {
       base = nextBase;
@@ -78,6 +111,29 @@ export function createVsCodeHost(api: VsCodeApi): VsCodeHost {
     },
     copyText(text) {
       api.postMessage({ type: "copyText", text } satisfies WebviewToHostMessage);
+    },
+    saveImage(input: ImageSaveInput): Promise<string> {
+      const requestId = `img-${Date.now()}-${++imageSeq}`;
+      return new Promise<string>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          pendingImages.delete(requestId);
+          reject(new Error("保存图片超时"));
+        }, 15000);
+        pendingImages.set(requestId, { resolve, reject, timer });
+        try {
+          api.postMessage({
+            type: "saveImage",
+            requestId,
+            data: bytesToBase64(input.bytes),
+            mimeType: input.mimeType,
+            fileName: input.suggestedName,
+          } satisfies WebviewToHostMessage);
+        } catch (err) {
+          pendingImages.delete(requestId);
+          window.clearTimeout(timer);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
     },
   };
 }

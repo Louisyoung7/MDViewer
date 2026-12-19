@@ -40,6 +40,7 @@ src/                 编辑器 webview 前端（Vite + TypeScript，框架无关
   format.ts          行内格式、标题、引用、表格等命令
   file.ts            独立 Web 的文件闭环（File System Access API + 草稿）
   host.ts / protocol.ts / vscode-bridge.ts   宿主抽象与 VS Code webview 桥接
+  image-paste.ts     粘贴 / 拖入图片（扩展落盘相对路径，独立 Web 退化为 Blob URL）
   main.ts / style.css / sample.ts           界面编排、语义色板、示例文档
 extension/             VS Code 扩展包（CustomTextEditorProvider、命令、配置、图标）
 scripts/               验证脚本（verify-*.mjs / bench.mjs，基于 Playwright 与 mock 宿主）

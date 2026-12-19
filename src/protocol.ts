@@ -55,7 +55,9 @@ export type HostToWebviewMessage =
   | { type: "update"; text: string }
   | { type: "settings"; settings: EditorSettings }
   | { type: "dirty"; dirty: boolean }
-  | { type: "status"; message: string };
+  | { type: "status"; message: string }
+  | { type: "imageSaved"; requestId: string; relativePath: string }
+  | { type: "imageError"; requestId: string; message: string };
 
 /** Webview → 扩展 */
 export type WebviewToHostMessage =
@@ -64,7 +66,15 @@ export type WebviewToHostMessage =
   | { type: "save" }
   | { type: "openLink"; url: string }
   | { type: "copyText"; text: string }
-  | { type: "export"; text: string; suggestedName: string };
+  | { type: "export"; text: string; suggestedName: string }
+  | {
+      type: "saveImage";
+      requestId: string;
+      /** 图片二进制原始字节的 base64（不含 data: 前缀） */
+      data: string;
+      mimeType: string;
+      fileName: string;
+    };
 
 /** 仅允许安全的外链协议（http / https / mailto） */
 export function isSafeExternalUrl(url: string): boolean {

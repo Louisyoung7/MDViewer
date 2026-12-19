@@ -126,6 +126,10 @@ const state = {
   commands: {},
   executed: [],
   applyEditMode: null,
+  createdDirs: [],
+  existingPaths: new Set(),
+  statCalls: [],
+  forceConflictOnce: false,
   settings: {
     "editor.fontFamily": "'Mock Mono', monospace",
     "editor.fontSize": 15,
@@ -198,7 +202,25 @@ const workspace = {
   },
   fs: {
     async writeFile(uri, data) {
-      state.written.push({ path: uri.fsPath, content: Buffer.from(data).toString("utf8") });
+      const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+      state.written.push({
+        path: uri.fsPath,
+        content: buf.toString("utf8"),
+        bytes: buf,
+      });
+      state.existingPaths.add(uri.fsPath);
+    },
+    async createDirectory(uri) {
+      state.createdDirs.push(uri.fsPath);
+    },
+    async stat(uri) {
+      state.statCalls.push(uri.fsPath);
+      if (state.forceConflictOnce) {
+        state.forceConflictOnce = false;
+        return { type: 1 };
+      }
+      if (state.existingPaths.has(uri.fsPath)) return { type: 1 };
+      throw new Error("FileNotFound");
     },
   },
 };
@@ -676,6 +698,97 @@ report.sideEffects = {
   exportDialogCalls: state.dialogCalls,
   exportStatus: webview.posted.filter((m) => m.type === "status").at(-1)?.message,
 };
+
+/* ---------- 粘贴/拖入图片：保存到 assets/ 或同目录、重名不覆盖、异常回退 ---------- */
+{
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgQIAHwQ2WQAAAABJRU5ErkJggg==";
+  const pngBytes = Buffer.from(pngBase64, "base64");
+
+  // 默认（未显式配置 imageSaveDir）应保存到同级 assets/ 目录
+  delete state.settings["mdviewer.imageSaveDir"];
+  const writesBeforeAssets = state.written.length;
+  webview.emit({
+    type: "saveImage",
+    requestId: "img-assets",
+    data: pngBase64,
+    mimeType: "image/png",
+    fileName: "shot.png",
+  });
+  await tick(60);
+  const savedAssets = webview.posted
+    .filter((m) => m.type === "imageSaved" && m.requestId === "img-assets")
+    .at(-1);
+  const assetWrite = state.written.at(-1);
+
+  // 显式配置为空 → 保存到 Markdown 同目录
+  state.settings["mdviewer.imageSaveDir"] = "";
+  webview.emit({
+    type: "saveImage",
+    requestId: "img-same-dir",
+    data: pngBase64,
+    mimeType: "image/png",
+    fileName: "shot.png",
+  });
+  await tick(60);
+  const savedSameDir = webview.posted
+    .filter((m) => m.type === "imageSaved" && m.requestId === "img-same-dir")
+    .at(-1);
+
+  // 强制第一次 stat 报告已存在 → 文件名追加 -1，不覆盖已有文件
+  state.settings["mdviewer.imageSaveDir"] = "assets";
+  state.forceConflictOnce = true;
+  const statBeforeConflict = state.statCalls.length;
+  webview.emit({
+    type: "saveImage",
+    requestId: "img-conflict",
+    data: pngBase64,
+    mimeType: "image/png",
+    fileName: "shot.png",
+  });
+  await tick(60);
+  const savedConflict = webview.posted
+    .filter((m) => m.type === "imageSaved" && m.requestId === "img-conflict")
+    .at(-1);
+
+  // 非法 base64 / 不支持的格式 → imageError
+  webview.emit({
+    type: "saveImage",
+    requestId: "img-bad-data",
+    data: "!!!not-base64!!!",
+    mimeType: "image/png",
+    fileName: "bad.png",
+  });
+  webview.emit({
+    type: "saveImage",
+    requestId: "img-bad-type",
+    data: pngBase64,
+    mimeType: "application/octet-stream",
+    fileName: "evil.exe",
+  });
+  await tick(60);
+  const imgErrors = webview.posted.filter((m) => m.type === "imageError");
+
+  report.pasteImage = {
+    assetsPath: savedAssets?.relativePath,
+    assetsPathOk: /^assets\/image-\d{8}-\d{6}-[0-9a-f]{8}\.png$/.test(
+      savedAssets?.relativePath ?? "",
+    ),
+    assetsFsPath: assetWrite?.path,
+    assetsFsPathOk: assetWrite?.path === `/home/louis/proj/${savedAssets?.relativePath}`,
+    assetsBytesMatch: assetWrite?.bytes?.equals(pngBytes) === true,
+    newWrites: state.written.length - writesBeforeAssets,
+    createdAssetsDir: state.createdDirs.includes("/home/louis/proj/assets"),
+    sameDirPath: savedSameDir?.relativePath,
+    sameDirOk: /^image-\d{8}-\d{6}-[0-9a-f]{8}\.png$/.test(savedSameDir?.relativePath ?? ""),
+    conflictPath: savedConflict?.relativePath,
+    conflictSuffixed: /-1\.png$/.test(savedConflict?.relativePath ?? ""),
+    conflictStatCalls: state.statCalls.length - statBeforeConflict,
+    errors: imgErrors.map((m) => ({ requestId: m.requestId, message: m.message })),
+    badDataRejected: imgErrors.some((m) => m.requestId === "img-bad-data"),
+    badTypeRejected: imgErrors.some((m) => m.requestId === "img-bad-type"),
+  };
+}
 
 /* ---------- 命令：Open with MDViewer / Set as Default / Restore ---------- */
 {

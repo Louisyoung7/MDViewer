@@ -656,7 +656,202 @@ const report = {};
   await page.close();
 }
 
-/* ================= 页面 5：独立 Web 跟随系统亮/暗外观 ================= */
+/* ================= 页面 5：粘贴/拖入图片（saveImage 往返） ================= */
+{
+  const { page, errors } = await newPage();
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgQIAHwQ2WQAAAABJRU5ErkJggg==";
+  await page.evaluate(
+    ({ text, settings }) =>
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "images.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      ),
+    { text: "# 图片测试\n\n正文\n", settings: defaultSettings },
+  );
+  await page.waitForTimeout(300);
+
+  const saveImageMsgs = () =>
+    page.evaluate(() => window.__hostMessages.filter((m) => m.type === "saveImage"));
+  const docText = () => page.evaluate(() => window.__editor.view.state.doc.toString());
+
+  // 剪贴板粘贴图片：拦截 paste → saveImage → 回传路径 → 插入 Markdown → 显示图片
+  await page.evaluate((b64) => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: v.state.doc.length } });
+    v.focus();
+    const bin = atob(b64);
+    const bytes = new Uint8Array([...bin].map((c) => c.charCodeAt(0)));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], "shot.png", { type: "image/png" }));
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: dt });
+    window.__pastePrevented = false;
+    document.querySelector(".cm-content").dispatchEvent(ev);
+    window.__pastePrevented = ev.defaultPrevented;
+  }, pngBase64);
+  await page.waitForTimeout(120);
+  const pasteReq = (await saveImageMsgs()).at(-1);
+
+  await page.evaluate((requestId) => {
+    window.postMessage(
+      { type: "imageSaved", requestId, relativePath: "md-demo.svg" },
+      "*",
+    );
+  }, pasteReq?.requestId);
+  await page.waitForTimeout(180);
+  const afterPasteDoc = await docText();
+  const pasteEdit = await page.evaluate(() =>
+    window.__hostMessages.filter((m) => m.type === "edit").at(-1),
+  );
+  // 光标移开图片行，检查 Live Preview 渲染与相对路径解析
+  await page.evaluate(() => {
+    window.__editor.view.dispatch({ selection: { anchor: 0 } });
+  });
+  await page.waitForTimeout(250);
+  const renderedAfterPaste = await page.evaluate(() => {
+    const img = [...document.querySelectorAll(".cm-md-image")].at(-1);
+    return {
+      src: img?.getAttribute("src") ?? null,
+      resolved: img?.src ?? null,
+      naturalWidth: img?.naturalWidth ?? 0,
+    };
+  });
+
+  // 保存失败：不插入、不产生编辑，toast 显示错误
+  const editCountBeforeError = await page.evaluate(
+    () => window.__hostMessages.filter((m) => m.type === "edit").length,
+  );
+  const docBeforeError = await docText();
+  await page.evaluate((b64) => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: v.state.doc.length } });
+    const bin = atob(b64);
+    const bytes = new Uint8Array([...bin].map((c) => c.charCodeAt(0)));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], "fail.png", { type: "image/png" }));
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: dt });
+    document.querySelector(".cm-content").dispatchEvent(ev);
+  }, pngBase64);
+  await page.waitForTimeout(120);
+  const failReq = (await saveImageMsgs()).at(-1);
+  await page.evaluate((requestId) => {
+    window.postMessage(
+      { type: "imageError", requestId, message: "磁盘已满（模拟）" },
+      "*",
+    );
+  }, failReq?.requestId);
+  await page.waitForTimeout(150);
+  const afterError = {
+    docUnchanged: (await docText()) === docBeforeError,
+    editCountUnchanged:
+      (await page.evaluate(
+        () => window.__hostMessages.filter((m) => m.type === "edit").length,
+      )) === editCountBeforeError,
+    toast: await page.evaluate(() => document.getElementById("toast").textContent),
+    toastHidden: await page.evaluate(() => document.getElementById("toast").hidden),
+  };
+
+  // 拖入图片文件：在落点插入，fileName / mimeType 正确传给宿主
+  const dropTarget = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("正文"),
+    );
+    const r = line.getBoundingClientRect();
+    return { x: r.left + 4, y: r.top + r.height / 2 };
+  });
+  const saveCountBeforeDrop = (await saveImageMsgs()).length;
+  await page.evaluate(
+    ({ x, y }) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([1, 2, 3, 4])], "drop.webp", { type: "image/webp" }));
+      const target = document.querySelector(".cm-content");
+      for (const type of ["dragenter", "dragover"]) {
+        const ev = new DragEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dt,
+          clientX: x,
+          clientY: y,
+        });
+        target.dispatchEvent(ev);
+      }
+      const drop = new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+        clientX: x,
+        clientY: y,
+      });
+      target.dispatchEvent(drop);
+      window.__dropPrevented = drop.defaultPrevented;
+    },
+    dropTarget,
+  );
+  await page.waitForTimeout(120);
+  const dropReq = (await saveImageMsgs()).at(-1);
+  await page.evaluate((requestId) => {
+    window.postMessage(
+      { type: "imageSaved", requestId, relativePath: "assets/drop.webp" },
+      "*",
+    );
+  }, dropReq?.requestId);
+  await page.waitForTimeout(150);
+  const afterDropDoc = await docText();
+
+  // 普通文字粘贴不应触发 saveImage
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "普通文字");
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: dt });
+    document.querySelector(".cm-content").dispatchEvent(ev);
+  });
+  await page.waitForTimeout(80);
+  const textPasteSaveCount = (await saveImageMsgs()).length;
+
+  report.imagePaste = {
+    pastePrevented: await page.evaluate(() => window.__pastePrevented),
+    pasteRequest: pasteReq
+      ? {
+          hasRequestId: typeof pasteReq.requestId === "string" && pasteReq.requestId.length > 0,
+          dataMatches: pasteReq.data === pngBase64,
+          mimeType: pasteReq.mimeType,
+          fileName: pasteReq.fileName,
+        }
+      : null,
+    afterPasteDoc,
+    pasteInserted: afterPasteDoc.endsWith("![](md-demo.svg)"),
+    pasteEditChanges: pasteEdit?.changes?.length,
+    cursorAfterPaste: await page.evaluate(
+      () => window.__editor.view.state.selection.main.head,
+    ),
+    renderedAfterPaste,
+    afterError,
+    drop: {
+      dropPrevented: await page.evaluate(() => window.__dropPrevented),
+      newRequests: (await saveImageMsgs()).length - saveCountBeforeDrop,
+      fileName: dropReq?.fileName,
+      mimeType: dropReq?.mimeType,
+      inserted: afterDropDoc.includes("![](assets/drop.webp)"),
+      startsWithHeading: afterDropDoc.startsWith("# 图片测试"),
+    },
+    textPasteNoSave: (await saveImageMsgs()).length === textPasteSaveCount,
+    errors,
+  };
+  await page.close();
+}
+
+/* ================= 页面 6：独立 Web 跟随系统亮/暗外观 ================= */
 {
   const readPalette = async (colorScheme) => {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, colorScheme });

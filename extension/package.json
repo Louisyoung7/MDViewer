@@ -117,6 +117,11 @@
           ],
           "default": "center",
           "description": "固定宽度模式下编辑面的水平对齐方式"
+        },
+        "mdviewer.imageSaveDir": {
+          "type": "string",
+          "default": "assets",
+          "description": "粘贴 / 拖入图片的保存目录（相对于当前 Markdown 文件所在目录），默认保存到同级 assets/ 目录；留空表示与 Markdown 同目录，也支持多级目录如 assets/images"
         }
       }
     }

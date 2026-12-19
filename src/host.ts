@@ -8,6 +8,13 @@ import { isSafeExternalUrl } from "./protocol";
 
 export { isSafeExternalUrl as isSafeLink };
 
+export interface ImageSaveInput {
+  bytes: Uint8Array;
+  mimeType: string;
+  /** 原始文件名（仅用于推断扩展名 / 调试，宿主可自行生成不冲突名称） */
+  suggestedName: string;
+}
+
 export interface EditorHost {
   /** 把 Markdown 里的图片地址转换为宿主可加载的地址（VS Code webview 用） */
   resolveImageSrc?: (src: string) => string;
@@ -15,6 +22,8 @@ export interface EditorHost {
   openLink?: (url: string) => void;
   /** 复制文本（宿主可接管；默认 navigator.clipboard） */
   copyText?: (text: string) => void | Promise<void>;
+  /** 保存粘贴/拖入的图片，返回相对当前文档的路径；独立 Web 无此能力 */
+  saveImage?: (input: ImageSaveInput) => Promise<string>;
 }
 
 export function openExternalLink(url: string, host: EditorHost): boolean {

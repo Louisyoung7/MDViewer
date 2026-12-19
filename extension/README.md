@@ -9,6 +9,7 @@ Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文�
 - **页面宽度与对齐**：自适应铺满 / 固定宽度（360–2000px）与左 / 中 / 右对齐，作用于整块编辑面；固定宽度超出可用区域时自动收缩，不会被右侧侧边栏遮挡。
 - **跟随 VS Code**：界面配色实时跟随当前主题（亮色 / 暗色 / 高对比）的 `--vscode-*` 变量；字体、字号、行高、Tab 宽度、折行读取 `editor.*`（含 `[markdown]` 语言覆盖）并热更新。
 - **输入手感**：列表 / 任务 / 引用回车自动续写、空项退出、`Tab` / `Shift+Tab` 缩进、`Ctrl/Cmd+B / I / K`、`Ctrl+S` 保存、`Ctrl+F` 搜索、顶栏格式化工具条。
+- **粘贴 / 拖入图片**：剪贴板截图（`Ctrl+V`）或拖入图片文件自动写入当前 Markdown 同级目录下的 `assets/`（可用 `mdviewer.imageSaveDir` 改名，留空则保存到同目录），自动生成时间戳+哈希不冲突文件名并插入 Markdown 图片引用（`![]` + 相对路径）；独立 Web 模式退化为 Blob 地址并提示仅本次会话有效。
 - **同步与安全**：webview 增量编辑 → `WorkspaceEdit` 串行应用；外部修改（原生撤销、文件重载、其他编辑器）以最小差异回放且不进入撤销历史；支持同一文档多编辑器并排；外链仅允许 `http(s)` / `mailto`。
 
 ## 使用
@@ -29,9 +30,10 @@ Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文�
 | `mdviewer.defaultWidthMode` | `auto` | 新文档默认宽度模式：`auto` / `fixed` |
 | `mdviewer.editorWidth` | `860` | 固定宽度模式下的编辑面宽度（360–2000px） |
 | `mdviewer.editorAlign` | `center` | 固定宽度模式下编辑面的对齐：`left` / `center` / `right` |
+| `mdviewer.imageSaveDir` | `assets` | 粘贴 / 拖入图片的保存目录（相对当前 Markdown 文件所在目录）；默认同级 `assets/`，留空表示同目录，支持多级如 `assets/images` |
 
 排版相关直接沿用 VS Code 配置：`editor.fontFamily`、`editor.fontSize`、`editor.lineHeight`、`editor.tabSize`、`editor.wordWrap`（也可在 `[markdown]` 作用域覆盖）。`editor.wordWrap` 为 `off` 时长行不折行、横向滚动；设为 `on` / `bounded` / `wordWrapColumn` 则启用折行。
 
 ## 已知限制 / 后续
 
-完整路线见仓库根目录 `ROADMAP.md`：图片粘贴、公式（KaTeX）、表格增强、锚点链接、首屏瘦身等仍在计划中。
+完整路线见仓库根目录 `ROADMAP.md`：公式（KaTeX）、表格增强、锚点链接、SVG/Mermaid、首屏瘦身等仍在计划中。

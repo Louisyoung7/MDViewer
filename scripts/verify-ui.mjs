@@ -422,6 +422,106 @@ report.draftRestore = await page.evaluate(() => ({
 await page.click("#btn-reset");
 await page.waitForTimeout(200);
 
+/* ================= 新增：独立 Web 粘贴 / 拖入图片（Blob 兜底 + 提示） ================= */
+{
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgQIAHwQ2WQAAAABJRU5ErkJggg==";
+  const beforeImages = await page.evaluate(
+    () => document.querySelectorAll(".cm-md-image").length,
+  );
+  await page.evaluate((b64) => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true });
+    v.focus();
+    const bin = atob(b64);
+    const bytes = new Uint8Array([...bin].map((c) => c.charCodeAt(0)));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], "shot.png", { type: "image/png" }));
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: dt });
+    window.__imagePastePrevented = false;
+    document.querySelector(".cm-content").dispatchEvent(ev);
+    window.__imagePastePrevented = ev.defaultPrevented;
+  }, pngBase64);
+  await page.waitForTimeout(250);
+  const afterPaste = await page.evaluate(() => ({
+    docHasBlob: /!\[\]\(blob:[^)]+\)/.test(window.__editor.view.state.doc.toString()),
+    pastePrevented: window.__imagePastePrevented,
+    toast: document.getElementById("toast").textContent,
+    toastHidden: document.getElementById("toast").hidden,
+  }));
+  // 光标移开图片行，检查 Blob 图片在渲染态加载并显示
+  await page.evaluate(() => {
+    window.__editor.view.dispatch({ selection: { anchor: 0 } });
+  });
+  await page.waitForTimeout(350);
+  const rendered = await page.evaluate(() => {
+    const imgs = [...document.querySelectorAll(".cm-md-image")];
+    const last = imgs.at(-1);
+    return {
+      count: imgs.length,
+      lastSrcIsBlob: (last?.getAttribute("src") ?? "").startsWith("blob:"),
+      lastNaturalWidth: last?.naturalWidth ?? 0,
+    };
+  });
+
+  // 拖入图片：插入到落点，不触发 FileManager 的「打开文件」
+  const dropPoint = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("纯 Markdown 文本"),
+    ) ?? document.querySelector(".cm-line");
+    const r = line.getBoundingClientRect();
+    return { x: r.left + 4, y: r.top + r.height / 2 };
+  });
+  const docBeforeDrop = await page.evaluate(
+    () => window.__editor.view.state.doc.toString(),
+  );
+  await page.evaluate(
+    ({ x, y }) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([1, 2, 3])], "dropped.png", { type: "image/png" }));
+      const target = document.querySelector(".cm-content");
+      for (const type of ["dragenter", "dragover"]) {
+        target.dispatchEvent(
+          new DragEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+            clientX: x,
+            clientY: y,
+          }),
+        );
+      }
+      target.dispatchEvent(
+        new DragEvent("drop", {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dt,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+    },
+    dropPoint,
+  );
+  await page.waitForTimeout(250);
+  report.standaloneImagePaste = {
+    beforeImages,
+    afterPaste,
+    rendered,
+    drop: await page.evaluate((beforeDoc) => {
+      const doc = window.__editor.view.state.doc.toString();
+      return {
+        inserted: (doc.match(/!\[\]\(blob:/g) ?? []).length >= 2,
+        notOpenedAsFile: document.getElementById("doc-name").textContent === "未命名.md",
+        beforeLength: beforeDoc.length,
+        afterLength: doc.length,
+      };
+    }, docBeforeDrop),
+    errors,
+  };
+}
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");
