@@ -899,6 +899,151 @@ await page.waitForTimeout(200);
   await page.waitForTimeout(200);
 }
 
+/* ================= 新增：独立 Web Mermaid 渲染与主题切换 ================= */
+{
+  await page.setViewportSize({ width: 1360, height: 1500 });
+  await page.click("#btn-reset");
+  await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const doc = v.state.doc.toString();
+    v.dispatch({ selection: { anchor: doc.indexOf("### Mermaid 图表") }, scrollIntoView: true });
+  });
+  await page.waitForFunction(
+    () => {
+      const blocks = [...document.querySelectorAll(".cm-md-mermaid-block")];
+      return (
+        blocks.length >= 3 &&
+        blocks.every((b) => b.dataset.mermaidState === "rendered" || b.dataset.mermaidState === "error")
+      );
+    },
+    null,
+    { timeout: 15000 },
+  );
+  await page.waitForTimeout(300);
+  const sampleMermaid = await page.evaluate(() => {
+    const blocks = [...document.querySelectorAll(".cm-md-mermaid-block")];
+    const rendered = blocks.filter((b) => b.dataset.mermaidState === "rendered");
+    const err = blocks.find((b) => b.dataset.mermaidState === "error");
+    return {
+      blockCount: blocks.length,
+      states: blocks.map((b) => b.dataset.mermaidState),
+      renderedSvgs: rendered.filter((b) =>
+        b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.querySelector("svg"),
+      ).length,
+      hasFlowText: rendered.some((b) =>
+        (b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.textContent ?? "").includes("Markdown 源码"),
+      ),
+      hasSeqText: rendered.some((b) =>
+        (b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.textContent ?? "").includes("用户"),
+      ),
+      errorMessage: (err?.dataset.mermaidError ?? "").slice(0, 90),
+      errorRawCode: err?.querySelector(".cm-md-mermaid-error-code")?.textContent ?? "",
+      stats: window.__mdMermaidStats(),
+      contentW: Math.round(document.querySelector(".cm-content").getBoundingClientRect().width),
+      editorW: Math.round(document.getElementById("editor").getBoundingClientRect().width),
+    };
+  });
+
+  const graphPoint = await page.evaluate(() => {
+    const b = document.querySelector(".cm-md-mermaid-block");
+    if (!b) return null;
+    b.scrollIntoView({ block: "center" });
+    const r = b.getBoundingClientRect();
+    return { x: r.left + Math.min(80, r.width / 2), y: r.top + Math.min(40, r.height / 2) };
+  });
+  if (graphPoint) await page.mouse.click(graphPoint.x, graphPoint.y);
+  await page.waitForTimeout(450);
+  const mermaidClick = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const pos = v.state.selection.main.head;
+    const below = document.querySelector(".cm-md-mermaid-block.cm-md-mermaid-below");
+    const lastCodeLine = document.querySelector(".cm-md-code-last");
+    const lastCodeRect = lastCodeLine?.getBoundingClientRect();
+    const belowRect = below?.getBoundingClientRect();
+    return {
+      lineText: v.state.doc.lineAt(pos).text,
+      blockCount: document.querySelectorAll(".cm-md-mermaid-block").length,
+      belowCount: document.querySelectorAll(".cm-md-mermaid-block.cm-md-mermaid-below").length,
+      belowHasSvg: !!below
+        ?.querySelector(".cm-md-mermaid-canvas")
+        ?.shadowRoot?.querySelector("svg"),
+      widgetBelowSource: !!lastCodeRect && !!belowRect && belowRect.top >= lastCodeRect.bottom - 1,
+      codeHeads: document.querySelectorAll(".cm-md-code-head").length,
+      badge: document.querySelector(".cm-md-lang-badge")?.textContent ?? null,
+      headHeight: Math.round(
+        document.querySelector(".cm-md-code-head")?.getBoundingClientRect().height ?? 0,
+      ),
+      sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+        l.textContent.includes("A[Markdown 源码]"),
+      ),
+    };
+  });
+
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const doc = v.state.doc.toString();
+    v.dispatch({ selection: { anchor: doc.indexOf("### 公式") }, scrollIntoView: true });
+  });
+  await page.waitForFunction(
+    () => {
+      const blocks = [...document.querySelectorAll(".cm-md-mermaid-block")];
+      return blocks.length >= 3 && blocks[0]?.dataset.mermaidState === "rendered";
+    },
+    null,
+    { timeout: 8000 },
+  );
+  const mermaidRestored = await page.evaluate(() => ({
+    blockCount: document.querySelectorAll(".cm-md-mermaid-block").length,
+    states: [...document.querySelectorAll(".cm-md-mermaid-block")].map((b) => b.dataset.mermaidState),
+    belowCount: document.querySelectorAll(".cm-md-mermaid-block.cm-md-mermaid-below").length,
+    codeHeads: document.querySelectorAll(".cm-md-code-head").length,
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("A[Markdown 源码]"),
+    ),
+  }));
+
+  // 主题跟随 prefers-color-scheme：亮 → 暗切换后缓存失效并重新渲染
+  const readTheme = () =>
+    page.evaluate(() => {
+      const b = [...document.querySelectorAll(".cm-md-mermaid-block")].find(
+        (x) => x.dataset.mermaidState === "rendered",
+      );
+      const sr = b?.querySelector(".cm-md-mermaid-canvas")?.shadowRoot;
+      const svg = sr?.querySelector("svg");
+      const rects = [...(sr?.querySelectorAll("rect") ?? [])].slice(0, 4);
+      return {
+        mode: b?.dataset.mermaidTheme ?? null,
+        fills: rects.map((r) => getComputedStyle(r).fill),
+        style: (svg?.getAttribute("style") ?? "").slice(0, 320),
+        stats: window.__mdMermaidStats(),
+      };
+    });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForTimeout(1100);
+  const lightTheme = await readTheme();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(1300);
+  const darkTheme = await readTheme();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForTimeout(900);
+  const themeSwitch = {
+    light: lightTheme,
+    dark: darkTheme,
+    changed:
+      lightTheme.mode === "light" &&
+      darkTheme.mode === "dark" &&
+      lightTheme.style !== darkTheme.style &&
+      lightTheme.fills.join("|") !== darkTheme.fills.join("|"),
+    rerendered: darkTheme.stats.renders > lightTheme.stats.renders,
+  };
+
+  report.standaloneMermaid = { sampleMermaid, mermaidClick, mermaidRestored, themeSwitch, errors };
+  await page.click("#btn-reset");
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.waitForTimeout(200);
+}
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");

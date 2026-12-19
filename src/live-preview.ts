@@ -28,8 +28,10 @@ import {
   codeBlockSettingsOf,
   codeContentRange,
   findCodeBlockAt,
+  isMermaidLanguage,
   parseCodeBlock,
 } from "./code-block";
+import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
@@ -633,6 +635,13 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
         if (name === "FencedCode") {
           const blockNode = ref.node;
           const block = parseCodeBlock(state, blockNode);
+          // Mermaid 块：非编辑态已由 mermaidField 整块替换为图表 widget，这里不再叠加代码块装饰；
+          // 光标进入（active）时显示代码块界面供编辑，图形由 mermaidField 继续渲染在源码下方。
+          if (isMermaidLanguage(block.lang)) {
+            const lineFrom = doc.line(block.firstLine).from;
+            const mermaidBlock = mermaidBlocksOf(state).find((b) => b.from === lineFrom);
+            if (mermaidBlock && !isMermaidBlockActive(mermaidBlock, state)) return false;
+          }
           const firstLn = block.firstLine;
           const showLineNumbers = block.lineNumbers ?? codeBlockSettingsOf(state).lineNumbers;
 

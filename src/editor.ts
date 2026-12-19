@@ -29,6 +29,7 @@ import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { createLivePreview, tableField } from "./live-preview";
 import { mathField, mathClickHandler } from "./math";
 import { svgField } from "./svg";
+import { mermaidField, mermaidClickHandler, mermaidThemePlugin } from "./mermaid";
 import {
   codeBlockSettingsField,
   resolveCodeLanguage,
@@ -74,6 +75,9 @@ export function createEditor(opts: CreateEditorOptions) {
     mathField,
     mathClickHandler,
     svgField,
+    mermaidField,
+    mermaidClickHandler,
+    mermaidThemePlugin,
   ];
   /** 折行 / Tab 宽度来自宿主 editor.wordWrap / editor.tabSize，可热更新 */
   const wrapCompartment = new Compartment();

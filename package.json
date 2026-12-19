@@ -24,7 +24,9 @@
     "@codemirror/view": "^6.38.6",
     "@lezer/highlight": "^1.2.1",
     "@lezer/markdown": "^1.4.3",
-    "katex": "^0.19.1"
+    "dompurify": "^3.5.1",
+    "katex": "^0.19.1",
+    "mermaid": "^13.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

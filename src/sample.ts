@@ -86,6 +86,39 @@ function greet(name: string): string {
   <rect width="200" height="60" fill="#e06c75"/>
 </svg>
 
+### Mermaid 图表
+
+\`\`\`mermaid\`\`\` 代码块在非编辑态直接渲染为图形；点击图形（或光标进入）时源码显示在上方可编辑，图形继续渲染在下方，离开后按新源码重新渲染；主题跟随亮/暗切换，语法错误会回退显示源码和错误信息，不会影响继续编辑：
+
+\`\`\`mermaid
+flowchart LR
+  A[Markdown 源码] --> B{解析围栏}
+  B -->|mermaid| C[懒加载 Mermaid]
+  B -->|其他语言| D[语法高亮]
+  C --> E[清洗并渲染 SVG]
+  E --> F[Shadow DOM 隔离]
+\`\`\`
+
+时序图：
+
+\`\`\`mermaid
+sequenceDiagram
+  participant U as 用户
+  participant E as 编辑器
+  participant M as Mermaid
+  U->>E: 输入图表源码
+  E->>M: 串行队列渲染
+  M-->>E: SVG 结果
+  E-->>U: 显示图形
+\`\`\`
+
+语法错误时回退为源码并提示原因：
+
+\`\`\`mermaid
+flowchart LR
+  A --> --> B
+\`\`\`
+
 ### 公式
 
 行内公式：质能方程 $E = mc^2$，圆的面积 $S = \\pi r^2$；货币写法 $5 和 $10、行内代码 \`$x$\` 都不会被误判。点击块级公式时源码显示在上方可编辑，公式继续渲染在下方；行内公式保持原样，仅露出源码。

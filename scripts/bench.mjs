@@ -1,5 +1,7 @@
 import { chromium } from "playwright";
-import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { extname, join, resolve, sep } from "node:path";
 
 /**
  * 性能基线：在浏览器里真实 dispatch，统计各交互的同步耗时分布。
@@ -148,6 +150,167 @@ async function runDoc(lines) {
 const result = { label, timestamp: new Date().toISOString() };
 result.doc3000 = await runDoc(3000);
 result.doc12000 = await runDoc(12000);
+
+/* ---------------- Mermaid：首次渲染 / 缓存命中渲染 ---------------- */
+result.mermaidDev = await page.evaluate(async () => {
+  const v = window.__editor.view;
+  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "# M\n" }, selection: { anchor: 0 } });
+  await new Promise((r) => setTimeout(r, 200));
+  window.__mdMermaidReset();
+  const waitRenderedCount = (count) =>
+    new Promise((resolveWait, reject) => {
+      const start = performance.now();
+      const deadline = start + 20000;
+      const check = () => {
+        const blocks = [...document.querySelectorAll(".cm-md-mermaid-block")];
+        const ok =
+          blocks.length >= count &&
+          blocks
+            .slice(0, count)
+            .every((b) => b.dataset.mermaidState === "rendered" || b.dataset.mermaidState === "error");
+        if (ok) resolveWait(performance.now() - start);
+        else if (performance.now() > deadline) reject(new Error("mermaid timeout"));
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  const doc1 = "# M\n\n```mermaid\nflowchart LR\n  A[首次] --> B[渲染]\n```\n";
+  const t0 = performance.now();
+  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc1 }, selection: { anchor: 0 } });
+  await waitRenderedCount(1);
+  const firstRenderMs = performance.now() - t0;
+  const statsAfterFirst = window.__mdMermaidStats();
+  const doc2 = `${doc1}\n\`\`\`mermaid\nflowchart LR\n  C[缓存命中] --> D[图表]\n\`\`\`\n`;
+  const t1 = performance.now();
+  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc2 }, selection: { anchor: 0 } });
+  await waitRenderedCount(2);
+  const secondRenderMs = performance.now() - t1;
+  const statsAfterSecond = window.__mdMermaidStats();
+  return {
+    firstRenderMs: +firstRenderMs.toFixed(3),
+    secondRenderMs: +secondRenderMs.toFixed(3),
+    statsAfterFirst,
+    statsAfterSecond,
+  };
+});
+
+/* ---------------- 冷启动到可输入（开发服务器） ---------------- */
+{
+  const p = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  const t0 = Date.now();
+  await p.goto("http://127.0.0.1:5173/", { waitUntil: "domcontentloaded" });
+  await p.waitForFunction(() => !!window.__editor && !!document.querySelector(".cm-content"));
+  await p.evaluate(() => window.__editor.view.focus());
+  await p.keyboard.type("x");
+  const typed = await p.evaluate(() => window.__editor.view.state.doc.toString().includes("x"));
+  result.coldStart = { ms: Date.now() - t0, editable: typed };
+  await p.close();
+}
+
+/* ---------------- 构建产物：主 chunk 体积 / Mermaid 懒加载实际字节 ---------------- */
+async function measureBuiltBundle() {
+  const distDir = resolve("extension/media/webview");
+  const htmlPath = join(distDir, "index.html");
+  if (!existsSync(htmlPath)) return { available: false };
+  const html = readFileSync(htmlPath, "utf8");
+  const entryMatch = /src="\.\/(assets\/[^"]+\.js)"/.exec(html);
+  const entryFile = entryMatch ? entryMatch[1] : null;
+  const assetsDir = join(distDir, "assets");
+  const files = existsSync(assetsDir) ? readdirSync(assetsDir) : [];
+  let assetsBytes = 0;
+  for (const f of files) {
+    const st = statSync(join(assetsDir, f));
+    if (st.isFile()) assetsBytes += st.size;
+  }
+  const mainChunkBytes =
+    entryFile && existsSync(join(distDir, entryFile)) ? statSync(join(distDir, entryFile)).size : 0;
+  const mime = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json",
+    ".png": "image/png",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+  };
+  const server = createServer((req, res) => {
+    try {
+      const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+      const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+      const full = resolve(distDir, rel);
+      if ((full !== distDir && !full.startsWith(distDir + sep)) || !existsSync(full) || !statSync(full).isFile()) {
+        res.statusCode = 404;
+        res.end("not found");
+        return;
+      }
+      res.setHeader("content-type", mime[extname(full)] || "application/octet-stream");
+      res.end(readFileSync(full));
+    } catch {
+      res.statusCode = 500;
+      res.end();
+    }
+  });
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const port = server.address().port;
+  const p = await browser.newPage({ viewport: { width: 1360, height: 900 }, colorScheme: "light" });
+  const bundleErrors = [];
+  p.on("pageerror", (e) => bundleErrors.push(e.message));
+  let out;
+  try {
+    const t0 = Date.now();
+    await p.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+    await p.waitForFunction(() => !!window.__editor && !!document.querySelector(".cm-content"));
+    const coldStartMs = Date.now() - t0;
+    await p.waitForTimeout(300);
+    const before = await p.evaluate(() =>
+      performance.getEntriesByType("resource").map((r) => r.name.split("/").pop()),
+    );
+    const firstRenderMs = await p.evaluate(async () => {
+      const v = window.__editor.view;
+      const doc = "# M\n\n```mermaid\nflowchart LR\n  A[冷启动] --> B[Mermaid 图表]\n```\n";
+      const start = performance.now();
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc }, selection: { anchor: 0 } });
+      await new Promise((resolveWait, reject) => {
+        const deadline = performance.now() + 20000;
+        const check = () => {
+          const b = document.querySelector(".cm-md-mermaid-block");
+          if (b?.dataset.mermaidState === "rendered") resolveWait();
+          else if (performance.now() > deadline) reject(new Error("built mermaid timeout"));
+          else requestAnimationFrame(check);
+        };
+        check();
+      });
+      return performance.now() - start;
+    });
+    const after = await p.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .map((r) => ({ name: r.name.split("/").pop(), bytes: r.decodedBodySize })),
+    );
+    const beforeSet = new Set(before);
+    const added = after.filter((r) => !beforeSet.has(r.name));
+    const mermaidChunks = added.filter((r) => !/^index-.*\.css$/.test(r.name));
+    out = {
+      available: true,
+      mainChunkBytes,
+      assetsCount: files.length,
+      assetsTotalBytes: assetsBytes,
+      coldStartMs,
+      firstRenderMs: +firstRenderMs.toFixed(3),
+      mermaidRuntimeBytes: mermaidChunks.reduce((s, r) => s + r.bytes, 0),
+      mermaidRuntimeChunks: mermaidChunks.length,
+      mermaidRuntimeTop: [...mermaidChunks].sort((a, b) => b.bytes - a.bytes).slice(0, 6),
+      errors: bundleErrors,
+    };
+  } finally {
+    await p.close();
+    server.close();
+  }
+  return out;
+}
+result.bundle = await measureBuiltBundle();
 
 // IME 组合输入（中文）：用 CDP 模拟候选与提交
 try {

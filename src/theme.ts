@@ -239,6 +239,84 @@ export const editorTheme = EditorView.theme(
       borderLeft: "2px solid #e06c75",
     },
 
+    // ---- Mermaid 图表 ----
+    ".cm-md-mermaid-block": {
+      display: "block",
+      boxSizing: "border-box",
+      width: "100%",
+      margin: "8px 0",
+      padding: "12px",
+      borderRadius: "8px",
+      backgroundColor: "var(--code-bg)",
+      color: "var(--fg)",
+      cursor: "text",
+      // 避免超宽 SVG 的固有宽度把 CodeMirror 内容区（flex 子项）撑宽，超宽图在 viewport 内横向滚动
+      overflow: "hidden",
+    },
+    ".cm-md-mermaid-block [hidden]": { display: "none !important" },
+    ".cm-md-mermaid-viewport": {
+      display: "block",
+      maxHeight: "720px",
+      overflow: "auto",
+      textAlign: "center",
+      // 隔离固有宽度：超宽 SVG 只在本容器横向滚动，不把 CodeMirror 内容区撑宽
+      contain: "inline-size",
+    },
+    // 编辑态：源码块下方继续渲染的图形
+    ".cm-md-mermaid-below": { marginTop: "4px" },
+    ".cm-md-mermaid-canvas": { display: "block" },
+    ".cm-md-mermaid-status": {
+      color: "var(--fg-dim)",
+      fontSize: "0.86em",
+      textAlign: "center",
+      padding: "14px 0",
+      userSelect: "none",
+    },
+    // 渲染失败：回退为「mermaid 代码块 + 错误提示」，点击仍可进入源码编辑
+    ".cm-md-mermaid-block.cm-md-mermaid-failed": {
+      padding: "0",
+      overflow: "hidden",
+    },
+    ".cm-md-mermaid-fallback": { display: "block" },
+    ".cm-md-mermaid-error-head": {
+      display: "flex",
+      alignItems: "center",
+      gap: "8px",
+      height: "28px",
+      padding: "0 14px",
+      color: "var(--fg-dim)",
+      fontSize: "11px",
+      lineHeight: "28px",
+    },
+    ".cm-md-mermaid-badge": { color: "var(--fg-dim)" },
+    ".cm-md-mermaid-error-tag": { color: "#e06c75", fontWeight: "600" },
+    ".cm-md-mermaid-error-msg": {
+      margin: "0 0 8px",
+      padding: "0 14px",
+      color: "var(--fg-dim)",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
+      fontSize: "0.84em",
+      lineHeight: "1.55",
+      whiteSpace: "pre-wrap",
+      wordBreak: "break-word",
+      maxHeight: "120px",
+      overflowY: "auto",
+    },
+    ".cm-md-mermaid-error-code": {
+      margin: "0",
+      padding: "0 14px 10px",
+      color: "var(--fg)",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
+      fontSize: "0.9em",
+      lineHeight: "1.6",
+      whiteSpace: "pre-wrap",
+      wordBreak: "break-word",
+      overflow: "visible",
+      background: "transparent",
+    },
+
     // ---- 数学公式（KaTeX）----
     ".cm-md-math": { cursor: "text" },
     ".cm-md-math-inline": {

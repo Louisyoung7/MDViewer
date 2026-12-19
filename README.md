@@ -37,6 +37,7 @@ src/                 编辑器 webview 前端（Vite + TypeScript，框架无关
   code-block.ts      代码块模型：语言注册表、语言徽章与选择菜单、行号配置
   math.ts            KaTeX 公式：行内 `$...$` 扫描、块级 `$$...$$` StateField、失败回退
   svg.ts             内联 SVG：HTMLBlock / 段落内 `<svg>` 块渲染、XML 安全清洗、ID 前缀隔离、Shadow DOM 样式隔离
+  mermaid.ts         Mermaid 图表：围栏块渲染、按需懒加载、串行队列与缓存、主题映射、错误回退
   anchors.ts         标题锚点：GitHub 风格 slug（中文/重复去重）、`#anchor` 解析
   lazy-render.ts     重型渲染基础设施（懒加载 / 缓存 / 过期丢弃 / 失败回退）
   theme.ts           编辑器语义样式（全部走 CSS 变量，跟随 VS Code 主题）
@@ -67,7 +68,7 @@ node scripts/bench.mjs                # 性能基准（P95）
 
 ## 已知限制
 
-- 可编辑表格、Mermaid、块拖拽重排等尚未实现，见 `ROADMAP.md`。
+- 可编辑表格、块拖拽重排等尚未实现，见 `ROADMAP.md`。
 - 内联 SVG 仅支持完整的 `<svg>...</svg>` 块或行内片段；任意其它 HTML 标签仍按源码显示。
 - 首屏仍包含 `@codemirror/language-data` 全量语言解析器（约 644KB 动态 chunk），后续按需拆分。
 

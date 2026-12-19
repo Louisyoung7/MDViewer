@@ -73,6 +73,7 @@ export const COMMON_LANGUAGES: CommonLanguage[] = [
   { id: "diff", label: "Diff" },
   { id: "dockerfile", label: "Dockerfile" },
   { id: "lua", label: "Lua" },
+  { id: "mermaid", label: "Mermaid" },
 ];
 
 /** 这些写法都表示「纯文本」：不高亮，围栏里也不必保留语言名 */
@@ -102,9 +103,14 @@ export function languageDescription(lang: string): LanguageDescription | null {
   return aliasMap.get(t) ?? null;
 }
 
+/** 是否为 Mermaid 图表围栏语言（mermaid 由独立渲染管线接管，不进语言高亮表） */
+export function isMermaidLanguage(lang: string): boolean {
+  return lang.trim().toLowerCase() === "mermaid";
+}
+
 /** 是否为可识别语言（含纯文本写法）；未知语言返回 false，用于徽章提示 */
 export function isKnownLanguage(lang: string): boolean {
-  return isPlainLanguage(lang) || languageDescription(lang) !== null;
+  return isPlainLanguage(lang) || isMermaidLanguage(lang) || languageDescription(lang) !== null;
 }
 
 /**
@@ -125,6 +131,7 @@ export function badgeLabelFor(lang: string): string {
 
 export function languageTitle(lang: string): string {
   if (isPlainLanguage(lang)) return "纯文本（点击选择语言）";
+  if (isMermaidLanguage(lang)) return "Mermaid 图表（点击切换语言）";
   const desc = languageDescription(lang);
   if (!desc) return `未识别语言「${lang.trim()}」，按纯文本显示（点击选择语言）`;
   return `${desc.name}（点击切换语言）`;

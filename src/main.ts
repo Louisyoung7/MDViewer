@@ -6,6 +6,7 @@ import { attachImagePaste } from "./image-paste";
 import { FileManager, readDraft } from "./file";
 import { extractHeadings, Outline } from "./outline";
 import { SAMPLE, stressDoc } from "./sample";
+import { getMermaidRenderStats, resetMermaidRenderStats } from "./mermaid";
 import type { EditorSettings } from "./protocol";
 import { createVsCodeHost, getVsCodeApi, VsCodeBridge } from "./vscode-bridge";
 import {
@@ -694,3 +695,12 @@ bhAdd.addEventListener("click", () => {
 // 暴露到 window 方便调试 / 自动化验证
 (window as unknown as { __editor: typeof editor; __vscodeBridge: VsCodeBridge | null }).__editor = editor;
 (window as unknown as { __vscodeBridge: VsCodeBridge | null }).__vscodeBridge = bridge;
+(
+  window as unknown as {
+    __mdMermaidStats: typeof getMermaidRenderStats;
+    __mdMermaidReset: typeof resetMermaidRenderStats;
+  }
+).__mdMermaidStats = getMermaidRenderStats;
+(
+  window as unknown as { __mdMermaidReset: typeof resetMermaidRenderStats }
+).__mdMermaidReset = resetMermaidRenderStats;
