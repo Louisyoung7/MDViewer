@@ -72,6 +72,8 @@ export function createEditor(opts: CreateEditorOptions) {
       dropCursor(),
       rectangularSelection(),
       highlightActiveLine(),
+      // 长行按内容列宽换行：固定宽度/居中列下不会出现被右边界截断的横向溢出行
+      EditorView.lineWrapping,
       indentOnInput(),
       bracketMatching(),
 

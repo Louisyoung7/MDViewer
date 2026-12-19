@@ -174,6 +174,92 @@ html, body {
   color: var(--fg-strong);
 }
 
+/* 页面宽度与对齐弹出面板 */
+.layout-menu {
+  position: absolute;
+  top: 40px;
+  right: 78px;
+  z-index: 30;
+  width: 256px;
+  padding: 10px 12px 11px;
+  border: 1px solid var(--table-border);
+  border-radius: 6px;
+  background: #2c313a;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+}
+.layout-menu[hidden] { display: none; }
+.lmenu-title {
+  margin-bottom: 4px;
+  color: var(--fg-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lmenu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  margin-top: 6px;
+}
+.lmenu-label {
+  flex-shrink: 0;
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.22);
+}
+.seg button {
+  min-width: 34px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.seg button:hover { background: var(--panel-hover); color: var(--fg-strong); }
+.seg button.active { background: #3e4452; color: var(--fg-strong); }
+.lmenu-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+.lmenu-field input {
+  width: 76px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--table-border);
+  border-radius: 4px;
+  outline: none;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lmenu-field input:focus { border-color: var(--accent); }
+.lmenu-field input:disabled { opacity: 0.42; cursor: not-allowed; }
+.lmenu-hint {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--fg-dim);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
 /* ---------------- 主体：左大纲 + 右编辑区 ---------------- */
 .main {
   height: calc(100% - 44px);
@@ -327,6 +413,30 @@ body.resizing-outline .block-handle { display: none !important; }
   min-width: 0;
   overflow: hidden;
   background: var(--bg);
+}
+
+/*
+ * 页面宽度与对齐：约束 .cm-content（整块编辑面，含标题/表格/代码块/图片等全部渲染内容），
+ * 而不是只约束文字。max-width 相对实际可用编辑区计算，VS Code 右侧边栏展开导致 webview
+ * 变窄时自动收缩，不会被遮挡。自适应模式不加约束，沿用 CM 默认铺满行为。
+ */
+.editor-wrap[data-width-mode="fixed"] .cm-content {
+  flex: 0 1 auto;
+  width: var(--md-editor-width, 860px);
+  min-width: 0;
+  max-width: calc(100% - 32px);
+}
+.editor-wrap[data-width-mode="fixed"][data-align="center"] .cm-content {
+  margin-left: auto;
+  margin-right: auto;
+}
+.editor-wrap[data-width-mode="fixed"][data-align="left"] .cm-content {
+  margin-left: 0;
+  margin-right: auto;
+}
+.editor-wrap[data-width-mode="fixed"][data-align="right"] .cm-content {
+  margin-left: auto;
+  margin-right: 0;
 }
 
 .cm-editor { position: relative; }

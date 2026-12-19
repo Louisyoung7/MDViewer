@@ -79,6 +79,9 @@ interface PersistedState {
   cursor?: number;
   mode?: "live" | "source";
   outlineWidth?: number;
+  editorWidthMode?: "auto" | "fixed";
+  editorWidth?: number;
+  editorAlign?: "left" | "center" | "right";
 }
 
 export interface BridgeCallbacks {

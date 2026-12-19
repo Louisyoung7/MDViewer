@@ -91,6 +91,35 @@
     <span class="dirty-dot" id="dirty-dot" title="有未保存的修改" hidden></span>
     <span class="stat" id="stat">0 行 · 0 字</span>
 
+    <button class="icon-btn" id="btn-layout" title="页面宽度与对齐">
+      <svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M3 8v8"/><path d="M21 8v8"/></svg>
+    </button>
+    <div class="layout-menu" id="layout-menu" hidden>
+      <div class="lmenu-title">页面宽度与对齐</div>
+      <div class="lmenu-row">
+        <span class="lmenu-label">宽度</span>
+        <div class="seg">
+          <button type="button" data-width-mode="auto">自适应</button>
+          <button type="button" data-width-mode="fixed">固定</button>
+        </div>
+      </div>
+      <div class="lmenu-row">
+        <label class="lmenu-label" for="width-input">指定宽度</label>
+        <div class="lmenu-field">
+          <input id="width-input" type="number" min="360" max="2000" step="10" value="860" inputmode="numeric" />
+          <span class="unit">px</span>
+        </div>
+      </div>
+      <div class="lmenu-row">
+        <span class="lmenu-label">对齐</span>
+        <div class="seg">
+          <button type="button" data-align="left" title="左对齐">左</button>
+          <button type="button" data-align="center" title="居中">居中</button>
+          <button type="button" data-align="right" title="右对齐">右</button>
+        </div>
+      </div>
+      <div class="lmenu-hint" id="width-hint"></div>
+    </div>
     <button class="icon-btn" id="btn-search" title="搜索">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
     </button>

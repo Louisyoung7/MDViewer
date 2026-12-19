@@ -254,7 +254,14 @@ const report = {};
 
 /* ================= 页面 2：恢复持久化的模式与光标 ================= */
 {
-  const { page, errors } = await newPage({ cursor: 7, mode: "source", outlineWidth: 333 });
+  const { page, errors } = await newPage({
+    cursor: 7,
+    mode: "source",
+    outlineWidth: 333,
+    editorWidthMode: "fixed",
+    editorWidth: 777,
+    editorAlign: "left",
+  });
   const text = "# 标题\n\n正文一段。\n";
   await page.evaluate(
     (t) =>
@@ -284,6 +291,12 @@ const report = {};
         l.textContent.includes("# 标题"),
       ),
       outlineWidth: Math.round(document.getElementById("outline").getBoundingClientRect().width),
+      layoutVisible: getComputedStyle(document.getElementById("btn-layout")).display !== "none",
+      layoutMode: document.getElementById("editor").dataset.widthMode,
+      layoutAlign: document.getElementById("editor").dataset.align,
+      contentWidth: Math.round(document.querySelector(".cm-content").getBoundingClientRect().width),
+      contentLeft: Math.round(document.querySelector(".cm-content").getBoundingClientRect().left),
+      widthInput: document.getElementById("width-input").value,
     };
   });
   // 大纲宽度拖拽：写入 vscode.setState 持久化（不依赖 localStorage）
@@ -300,6 +313,33 @@ const report = {};
     savedCursor: window.__savedState?.cursor,
     savedMode: window.__savedState?.mode,
   }));
+  // 页面宽度与对齐：切换右对齐 / 手动改宽度也写入 vscode.setState，且不覆盖其它字段
+  await page.click("#btn-layout");
+  await page.waitForTimeout(100);
+  await page.click('#layout-menu [data-align="right"]');
+  await page.waitForTimeout(120);
+  await page.fill("#width-input", "640");
+  await page.press("#width-input", "Enter");
+  await page.waitForTimeout(150);
+  report.layoutChangePersist = await page.evaluate(() => {
+    const wrap = document.getElementById("editor").getBoundingClientRect();
+    const content = document.querySelector(".cm-content").getBoundingClientRect();
+    return {
+      mode: document.getElementById("editor").dataset.widthMode,
+      align: document.getElementById("editor").dataset.align,
+      contentWidth: Math.round(content.width),
+      gapLeft: Math.round(content.left - wrap.left),
+      gapRight: Math.round(wrap.right - content.right),
+      saved: {
+        editorWidthMode: window.__savedState?.editorWidthMode,
+        editorWidth: window.__savedState?.editorWidth,
+        editorAlign: window.__savedState?.editorAlign,
+        outlineWidth: window.__savedState?.outlineWidth,
+        cursor: window.__savedState?.cursor,
+        mode: window.__savedState?.mode,
+      },
+    };
+  });
   report.page2Errors = errors;
   await page.close();
 }

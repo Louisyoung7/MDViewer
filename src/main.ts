@@ -33,6 +33,11 @@ const docName = document.getElementById("doc-name")!;
 const dirtyDot = document.getElementById("dirty-dot")!;
 const fileInput = document.getElementById("file-input") as HTMLInputElement;
 const toast = document.getElementById("toast")!;
+const toolbarEl = document.querySelector<HTMLElement>(".toolbar")!;
+const layoutBtn = document.getElementById("btn-layout")!;
+const layoutMenu = document.getElementById("layout-menu")!;
+const widthInput = document.getElementById("width-input") as HTMLInputElement;
+const widthHint = document.getElementById("width-hint")!;
 
 /** 在 VS Code webview 中：走宿主同步；否则：独立 Web 模式（本地文件闭环 + 草稿） */
 const vscodeApi = getVsCodeApi();
@@ -362,7 +367,181 @@ outlineResizer.addEventListener("keydown", (e) => {
 window.addEventListener("resize", () => {
   if (resizePointerId !== null) return;
   renderOutlineWidth();
+  // VS Code 侧边栏开合 / 窗口缩放后让 CodeMirror 重新测量视口与折行
+  view.requestMeasure();
 });
+
+/* ---------------- 页面宽度与对齐（作用于整块编辑面） ---------------- */
+type EditorWidthMode = "auto" | "fixed";
+type EditorAlign = "left" | "center" | "right";
+interface EditorLayout {
+  widthMode: EditorWidthMode;
+  width: number;
+  align: EditorAlign;
+}
+
+const EDITOR_LAYOUT_STORAGE_KEY = "mdviewer.editorLayout";
+const DEFAULT_EDITOR_WIDTH = 860;
+const MIN_EDITOR_WIDTH = 360;
+const MAX_EDITOR_WIDTH = 2000;
+
+let editorLayout: EditorLayout = {
+  widthMode: "auto",
+  width: DEFAULT_EDITOR_WIDTH,
+  align: "center",
+};
+
+const widthModeBtns = [...layoutMenu.querySelectorAll<HTMLButtonElement>("[data-width-mode]")];
+const alignBtns = [...layoutMenu.querySelectorAll<HTMLButtonElement>("[data-align]")];
+
+function clampEditorWidth(width: number): number {
+  return Math.round(Math.min(MAX_EDITOR_WIDTH, Math.max(MIN_EDITOR_WIDTH, width)));
+}
+
+function readSavedEditorLayout(): Partial<EditorLayout> {
+  let rawMode: unknown;
+  let rawWidth: unknown;
+  let rawAlign: unknown;
+  if (vscodeApi) {
+    const state = vscodeApi.getState();
+    if (state && typeof state === "object") {
+      const s = state as Record<string, unknown>;
+      rawMode = s.editorWidthMode;
+      rawWidth = s.editorWidth;
+      rawAlign = s.editorAlign;
+    }
+  } else {
+    try {
+      const text = localStorage.getItem(EDITOR_LAYOUT_STORAGE_KEY);
+      if (text) {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        rawMode = parsed.widthMode;
+        rawWidth = parsed.width;
+        rawAlign = parsed.align;
+      }
+    } catch {
+      /* 草稿损坏 / 不可读：回退默认 */
+    }
+  }
+  const out: Partial<EditorLayout> = {};
+  if (rawMode === "auto" || rawMode === "fixed") out.widthMode = rawMode;
+  const numericWidth = typeof rawWidth === "string" && rawWidth.trim() !== "" ? Number(rawWidth) : rawWidth;
+  if (typeof numericWidth === "number" && Number.isFinite(numericWidth) && numericWidth > 0) {
+    out.width = clampEditorWidth(numericWidth);
+  }
+  if (rawAlign === "left" || rawAlign === "center" || rawAlign === "right") out.align = rawAlign;
+  return out;
+}
+
+function saveEditorLayout() {
+  const fields = {
+    editorWidthMode: editorLayout.widthMode,
+    editorWidth: editorLayout.width,
+    editorAlign: editorLayout.align,
+  };
+  if (vscodeApi) {
+    if (bridge) bridge.setPersistedState(fields);
+    else {
+      const state = vscodeApi.getState();
+      vscodeApi.setState({ ...(state && typeof state === "object" ? state : {}), ...fields });
+    }
+    return;
+  }
+  try {
+    localStorage.setItem(
+      EDITOR_LAYOUT_STORAGE_KEY,
+      JSON.stringify({ widthMode: editorLayout.widthMode, width: editorLayout.width, align: editorLayout.align }),
+    );
+  } catch {
+    /* 隐私模式等不可写场景：仅本次会话生效 */
+  }
+}
+
+function syncEditorLayoutUi() {
+  editorWrap.dataset.widthMode = editorLayout.widthMode;
+  editorWrap.dataset.align = editorLayout.align;
+  editorWrap.style.setProperty("--md-editor-width", `${editorLayout.width}px`);
+  for (const b of widthModeBtns) {
+    b.classList.toggle("active", b.dataset.widthMode === editorLayout.widthMode);
+  }
+  for (const b of alignBtns) {
+    b.classList.toggle("active", b.dataset.align === editorLayout.align);
+  }
+  widthInput.value = String(editorLayout.width);
+  widthHint.textContent =
+    editorLayout.widthMode === "auto"
+      ? "自适应：铺满编辑区可用宽度，随窗口与右侧边栏开合自动伸缩。"
+      : "固定宽度超出可用区域时会自动收缩，不会被右侧遮挡。";
+}
+
+function setEditorLayout(patch: Partial<EditorLayout>, persist = true) {
+  const next: EditorLayout = { ...editorLayout, ...patch };
+  if (patch.width !== undefined) next.width = clampEditorWidth(patch.width);
+  const changed =
+    next.widthMode !== editorLayout.widthMode ||
+    next.width !== editorLayout.width ||
+    next.align !== editorLayout.align;
+  editorLayout = next;
+  syncEditorLayoutUi();
+  if (!changed) return;
+  view.requestMeasure();
+  if (persist) saveEditorLayout();
+}
+
+editorLayout = { ...editorLayout, ...readSavedEditorLayout() };
+syncEditorLayoutUi();
+
+layoutBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  settingsMenu.hidden = true;
+  layoutMenu.hidden = !layoutMenu.hidden;
+  if (!layoutMenu.hidden) {
+    const toolbarRect = toolbarEl.getBoundingClientRect();
+    const btnRect = layoutBtn.getBoundingClientRect();
+    layoutMenu.style.right = `${Math.max(8, Math.round(toolbarRect.right - btnRect.right))}px`;
+  }
+});
+
+for (const b of widthModeBtns) {
+  b.addEventListener("click", () => {
+    const mode = b.dataset.widthMode as EditorWidthMode;
+    setEditorLayout({ widthMode: mode });
+  });
+}
+
+for (const b of alignBtns) {
+  b.addEventListener("click", () => {
+    const align = b.dataset.align as EditorAlign;
+    // 自适应铺满时对齐看不出效果：点击对齐自动切到固定宽度，让操作立即生效
+    setEditorLayout(editorLayout.widthMode === "auto" ? { align, widthMode: "fixed" } : { align });
+  });
+}
+
+function commitWidthInput() {
+  const raw = widthInput.value.trim();
+  const parsed = Number(raw);
+  if (raw === "" || !Number.isFinite(parsed)) {
+    syncEditorLayoutUi();
+    return;
+  }
+  const clamped = clampEditorWidth(parsed);
+  widthInput.value = String(clamped);
+  setEditorLayout({ widthMode: "fixed", width: clamped });
+}
+
+widthInput.addEventListener("change", commitWidthInput);
+widthInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    commitWidthInput();
+    widthInput.blur();
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !layoutMenu.hidden) layoutMenu.hidden = true;
+});
+
 
 document.getElementById("btn-reset")!.addEventListener("click", () => resetToSample());
 document.getElementById("btn-open")!.addEventListener("click", () => fileManager?.requestOpen());
@@ -407,6 +586,7 @@ document.getElementById("btn-export")!.addEventListener("click", () => exportCur
 
 settingsBtn.addEventListener("click", (e) => {
   e.stopPropagation();
+  layoutMenu.hidden = true;
   settingsMenu.hidden = !settingsMenu.hidden;
 });
 document.addEventListener("click", (e) => {
@@ -414,7 +594,20 @@ document.addEventListener("click", (e) => {
   if (!t.closest("#settings-menu") && !t.closest("#btn-settings")) {
     settingsMenu.hidden = true;
   }
+  if (!t.closest("#layout-menu") && !t.closest("#btn-layout")) {
+    layoutMenu.hidden = true;
+  }
 });
+// 点击编辑区（CodeMirror 不冒泡 DOM click）也要能收起弹出面板
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    const t = e.target as HTMLElement;
+    if (!t.closest("#layout-menu") && !t.closest("#btn-layout")) layoutMenu.hidden = true;
+    if (!t.closest("#settings-menu") && !t.closest("#btn-settings")) settingsMenu.hidden = true;
+  },
+  true,
+);
 settingsMenu.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-menu]");
   if (!b) return;
