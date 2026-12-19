@@ -1,0 +1,32 @@
+{
+  "name": "mdviewer-vscode",
+  "displayName": "MDViewer Markdown",
+  "description": "Obsidian-style Live Preview Markdown editor (CodeMirror 6) for VS Code",
+  "version": "0.1.0",
+  "publisher": "louisyoung7",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "mdviewer.markdownEditor",
+        "displayName": "MDViewer Markdown Editor",
+        "selector": [
+          {
+            "filenamePattern": "*.md"
+          },
+          {
+            "filenamePattern": "*.markdown"
+          }
+        ],
+        "priority": "option"
+      }
+    ]
+  }
+}

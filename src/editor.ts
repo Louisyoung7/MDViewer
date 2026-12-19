@@ -6,6 +6,7 @@ import {
   drawSelection,
   dropCursor,
   rectangularSelection,
+  type ViewUpdate,
 } from "@codemirror/view";
 import {
   defaultKeymap,
@@ -49,7 +50,8 @@ export type Mode = "live" | "source";
 export interface CreateEditorOptions {
   parent: HTMLElement;
   doc: string;
-  onChange?: (doc: string) => void;
+  /** update 是本次变化对应的 ViewUpdate（VS Code 桥接用 changes 生成增量编辑） */
+  onChange?: (doc: string, update: ViewUpdate) => void;
   onCursor?: (line: number) => void;
   /** 宿主能力注入（图片地址解析、外链打开、复制），默认使用浏览器实现 */
   host?: EditorHost;
@@ -101,7 +103,7 @@ export function createEditor(opts: CreateEditorOptions) {
 
       // 更新监听
       EditorView.updateListener.of((u) => {
-        if (u.docChanged) opts.onChange?.(u.state.doc.toString());
+        if (u.docChanged) opts.onChange?.(u.state.doc.toString(), u);
         if (u.docChanged || u.selectionSet) {
           const line = u.state.doc.lineAt(u.state.selection.main.head).number;
           opts.onCursor?.(line);

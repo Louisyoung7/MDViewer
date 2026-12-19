@@ -4,6 +4,10 @@
  * 只需在 createEditor({ host }) 里替换这些函数（例如 webview 资源 URI 转换、
  * vscode.env.openExternal），无需改动编辑器内核。
  */
+import { isSafeExternalUrl } from "./protocol";
+
+export { isSafeExternalUrl as isSafeLink };
+
 export interface EditorHost {
   /** 把 Markdown 里的图片地址转换为宿主可加载的地址（VS Code webview 用） */
   resolveImageSrc?: (src: string) => string;
@@ -13,14 +17,9 @@ export interface EditorHost {
   copyText?: (text: string) => void | Promise<void>;
 }
 
-/** 仅允许安全的外链协议 */
-export function isSafeLink(url: string): boolean {
-  return /^(https?:|mailto:)/i.test(url.trim());
-}
-
 export function openExternalLink(url: string, host: EditorHost): boolean {
   const clean = url.trim();
-  if (!isSafeLink(clean)) return false;
+  if (!isSafeExternalUrl(clean)) return false;
   if (host.openLink) host.openLink(clean);
   else window.open(clean, "_blank", "noopener,noreferrer");
   return true;

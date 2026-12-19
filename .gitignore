@@ -2,6 +2,7 @@
 node_modules/
 dist/
 *.tsbuildinfo
+extension/media/
 
 # 本地工作区记忆 / 临时数据
 .workbuddy/
@@ -18,4 +19,8 @@ scripts/*.png
 .DS_Store
 Thumbs.db
 .idea/
-.vscode/
+
+# VS Code：只提交调试扩展所需的配置
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json

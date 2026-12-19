@@ -351,3 +351,8 @@ html, body {
   fill: currentColor;
   stroke: none;
 }
+
+/* hidden 属性始终优先于组件自身的 display（如 .icon-btn 的 inline-flex） */
+[hidden] {
+  display: none !important;
+}

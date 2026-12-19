@@ -5,6 +5,7 @@ import { createEditor, type Mode } from "./editor";
 import { FileManager, readDraft } from "./file";
 import { extractHeadings, Outline } from "./outline";
 import { SAMPLE, stressDoc } from "./sample";
+import { createVsCodeHost, getVsCodeApi, VsCodeBridge } from "./vscode-bridge";
 import {
   toggleInline,
   toggleLinePrefix,
@@ -31,9 +32,16 @@ const dirtyDot = document.getElementById("dirty-dot")!;
 const fileInput = document.getElementById("file-input") as HTMLInputElement;
 const toast = document.getElementById("toast")!;
 
+/** 在 VS Code webview 中：走宿主同步；否则：独立 Web 模式（本地文件闭环 + 草稿） */
+const vscodeApi = getVsCodeApi();
+const vscodeHost = vscodeApi ? createVsCodeHost(vscodeApi) : undefined;
+
 let currentLine = 1;
 let debounce: number | undefined;
 let toastTimer: number | undefined;
+let bridge: VsCodeBridge | null = null;
+let fileManager: FileManager | undefined;
+let currentFileName = "未命名.md";
 
 function showToast(message: string) {
   toast.textContent = message;
@@ -46,15 +54,17 @@ function showToast(message: string) {
 
 const outline = new Outline(outlineBody, (line) => jumpToLine(line));
 
-const draft = readDraft();
-const initialDoc = draft?.content ?? SAMPLE;
-let fileManager: FileManager | undefined;
+const draft = vscodeApi ? null : readDraft();
+const initialDoc = vscodeApi ? "" : (draft?.content ?? SAMPLE);
+currentFileName = draft?.name ?? "未命名.md";
 
 const editor = createEditor({
   parent: editorWrap,
   doc: initialDoc,
-  onChange: (doc) => {
-    fileManager?.noteChange();
+  host: vscodeHost,
+  onChange: (doc, update) => {
+    bridge?.handleLocalUpdate(doc, update);
+    if (fileManager) fileManager.noteChange();
     window.clearTimeout(debounce);
     debounce = window.setTimeout(() => {
       updateStat(doc);
@@ -64,13 +74,15 @@ const editor = createEditor({
   onCursor: (line) => {
     currentLine = line;
     outline.setActiveLine(line);
+    bridge?.setPersistedState({ cursor: view.state.selection.main.head });
   },
 });
 
 const view = editor.view;
 
-// 初始光标放在第 2 行（空行），首屏保持干净的渲染态、不露出 H1 的 #
-{
+// 独立模式初始光标放在第 2 行（空行），首屏保持干净的渲染态；
+// VS Code 模式下光标由桥接在 init 时按上次状态/默认位置设置。
+if (!vscodeApi) {
   const line = view.state.doc.line(Math.min(2, view.state.doc.lines));
   view.dispatch({ selection: { anchor: line.from } });
 }
@@ -106,41 +118,86 @@ function replaceDoc(doc: string) {
   view.focus();
 }
 
-const fm = new FileManager({
-  view,
-  getDoc: () => view.state.doc.toString(),
-  applyDoc: (doc) => replaceDoc(doc),
-  openInput: fileInput,
-  initialName: draft?.name ?? "未命名.md",
-  initialSaved: draft?.saved ?? SAMPLE,
-  onState: (state) => {
-    docName.textContent = state.name;
-    docName.title = state.name;
-    dirtyDot.hidden = !state.dirty;
-    document.title = `${state.dirty ? "• " : ""}${state.name} — Markdown Live Preview`;
-  },
-  onStatus: showToast,
-});
-fileManager = fm;
-(window as unknown as { __fileManager: FileManager }).__fileManager = fm;
+function setMode(mode: Mode) {
+  editor.setMode(mode);
+  modeLive.classList.toggle("active", mode === "live");
+  modeSource.classList.toggle("active", mode === "source");
+  bridge?.setPersistedState({ mode });
+}
 
 function resetToSample() {
+  if (!fileManager) return;
   replaceDoc(SAMPLE);
-  fm.setBaseline("未命名.md", SAMPLE);
-  fm.clearDraft();
+  fileManager.setBaseline("未命名.md", SAMPLE);
+  fileManager.clearDraft();
+}
+
+function saveCurrent() {
+  if (fileManager) void fileManager.save();
+  else bridge?.save();
+}
+
+function exportCurrent() {
+  const text = view.state.doc.toString();
+  if (fileManager) exportMarkdown(text, fileManager.currentName);
+  else bridge?.exportMarkdown(text, currentFileName);
 }
 
 /* ---------------- 初始化 ---------------- */
 updateStat();
 refreshOutline();
 
-/* ---------------- 模式切换 ---------------- */
-function setMode(mode: Mode) {
-  editor.setMode(mode);
-  modeLive.classList.toggle("active", mode === "live");
-  modeSource.classList.toggle("active", mode === "source");
+if (vscodeApi && vscodeHost) {
+  const api = vscodeApi;
+  const host = vscodeHost;
+  const vscodeBridge = new VsCodeBridge(api, view, host, {
+    onFileName: (name) => {
+      currentFileName = name;
+      docName.textContent = name;
+      docName.title = name;
+    },
+    onDirty: (dirty) => {
+      dirtyDot.hidden = !dirty;
+    },
+    onStatus: showToast,
+    onInit: () => {
+      currentLine = view.state.doc.lineAt(view.state.selection.main.head).number;
+      updateStat();
+      refreshOutline();
+      outline.setActiveLine(currentLine);
+      if (bridge?.getPersistedMode() === "source") setMode("source");
+      view.focus();
+    },
+  });
+  bridge = vscodeBridge;
+  // 独立 Web 模式的文件入口在 VS Code 里由宿主接管（打开/保存/更多菜单）
+  for (const id of ["btn-open", "btn-reset", "btn-settings"]) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = true;
+  }
 }
 
+if (!vscodeApi) {
+  fileManager = new FileManager({
+    view,
+    getDoc: () => view.state.doc.toString(),
+    applyDoc: (doc) => replaceDoc(doc),
+    openInput: fileInput,
+    initialName: draft?.name ?? "未命名.md",
+    initialSaved: draft?.saved ?? SAMPLE,
+    onState: (state) => {
+      currentFileName = state.name;
+      docName.textContent = state.name;
+      docName.title = state.name;
+      dirtyDot.hidden = !state.dirty;
+      document.title = `${state.dirty ? "• " : ""}${state.name} — Markdown Live Preview`;
+    },
+    onStatus: showToast,
+  });
+  (window as unknown as { __fileManager: FileManager }).__fileManager = fileManager;
+}
+
+/* ---------------- 模式切换 ---------------- */
 modeLive.addEventListener("click", () => setMode("live"));
 modeSource.addEventListener("click", () => setMode("source"));
 
@@ -151,8 +208,8 @@ outlineBtn.addEventListener("click", () => {
 });
 
 document.getElementById("btn-reset")!.addEventListener("click", () => resetToSample());
-document.getElementById("btn-open")!.addEventListener("click", () => fm.requestOpen());
-document.getElementById("btn-save")!.addEventListener("click", () => void fm.save());
+document.getElementById("btn-open")!.addEventListener("click", () => fileManager?.requestOpen());
+document.getElementById("btn-save")!.addEventListener("click", () => saveCurrent());
 
 /* ---------------- 顶部格式化按钮 ---------------- */
 const formatActions: Record<string, () => void> = {
@@ -189,9 +246,7 @@ document.querySelectorAll<HTMLButtonElement>("[data-format]").forEach((btn) => {
 document.getElementById("btn-search")!.addEventListener("click", () => {
   openSearchPanel(view);
 });
-document.getElementById("btn-export")!.addEventListener("click", () => {
-  exportMarkdown(view.state.doc.toString(), fm.currentName);
-});
+document.getElementById("btn-export")!.addEventListener("click", () => exportCurrent());
 
 settingsBtn.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -207,15 +262,15 @@ settingsMenu.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-menu]");
   if (!b) return;
   settingsMenu.hidden = true;
-  if (b.dataset.menu === "open") fm.requestOpen();
-  if (b.dataset.menu === "save") void fm.save();
+  if (b.dataset.menu === "open") fileManager?.requestOpen();
+  if (b.dataset.menu === "save") saveCurrent();
   if (b.dataset.menu === "reset") resetToSample();
-  if (b.dataset.menu === "stress") {
+  if (b.dataset.menu === "stress" && fileManager) {
     replaceDoc(stressDoc());
-    fm.setBaseline("压力测试.md", "");
+    fileManager.setBaseline("压力测试.md", "");
     showToast("已生成压力测试文档");
   }
-  if (b.dataset.menu === "export") exportMarkdown(view.state.doc.toString(), fm.currentName);
+  if (b.dataset.menu === "export") exportCurrent();
 });
 
 /* ---------------- 段落左侧悬浮手柄（+ / 拖拽点） ---------------- */
@@ -259,5 +314,6 @@ bhAdd.addEventListener("click", () => {
   handle.hidden = true;
 });
 
-// 暴露到 window 方便调试
-(window as unknown as { __editor: typeof editor }).__editor = editor;
+// 暴露到 window 方便调试 / 自动化验证
+(window as unknown as { __editor: typeof editor; __vscodeBridge: VsCodeBridge | null }).__editor = editor;
+(window as unknown as { __vscodeBridge: VsCodeBridge | null }).__vscodeBridge = bridge;
