@@ -254,7 +254,7 @@ const report = {};
 
 /* ================= 页面 2：恢复持久化的模式与光标 ================= */
 {
-  const { page, errors } = await newPage({ cursor: 7, mode: "source" });
+  const { page, errors } = await newPage({ cursor: 7, mode: "source", outlineWidth: 333 });
   const text = "# 标题\n\n正文一段。\n";
   await page.evaluate(
     (t) =>
@@ -283,8 +283,23 @@ const report = {};
       fencesVisibleInSource: [...document.querySelectorAll(".cm-line")].some((l) =>
         l.textContent.includes("# 标题"),
       ),
+      outlineWidth: Math.round(document.getElementById("outline").getBoundingClientRect().width),
     };
   });
+  // 大纲宽度拖拽：写入 vscode.setState 持久化（不依赖 localStorage）
+  const resizerBox = await page.locator("#outline-resizer").boundingBox();
+  const rx = resizerBox.x + resizerBox.width / 2;
+  await page.mouse.move(rx, 300);
+  await page.mouse.down();
+  await page.mouse.move(rx + 50, 300, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(120);
+  report.outlineResizePersist = await page.evaluate(() => ({
+    width: Math.round(document.getElementById("outline").getBoundingClientRect().width),
+    savedWidth: window.__savedState?.outlineWidth,
+    savedCursor: window.__savedState?.cursor,
+    savedMode: window.__savedState?.mode,
+  }));
   report.page2Errors = errors;
   await page.close();
 }

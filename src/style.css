@@ -182,6 +182,7 @@ html, body {
 
 .outline {
   width: 288px;
+  min-width: 0;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -190,6 +191,47 @@ html, body {
   border-right: 1px solid var(--border);
 }
 .outline.hidden { display: none; }
+
+/* 大纲右边缘拖拽条：6px 命中区，负外边距抵消宽度，不占布局 */
+.outline-resizer {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 6px;
+  width: 6px;
+  margin: 0 -3px;
+  outline: none;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.outline-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.outline-resizer:hover::after,
+.outline-resizer:focus-visible::after {
+  opacity: 0.55;
+}
+.outline-resizer.dragging::after {
+  opacity: 1;
+}
+body.resizing-outline {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+body.resizing-outline .cm-editor { pointer-events: none; }
+body.resizing-outline .block-handle { display: none !important; }
 
 .outline-body {
   flex: 1;

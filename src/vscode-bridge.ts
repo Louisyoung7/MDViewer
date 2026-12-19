@@ -78,6 +78,7 @@ export function createVsCodeHost(api: VsCodeApi): VsCodeHost {
 interface PersistedState {
   cursor?: number;
   mode?: "live" | "source";
+  outlineWidth?: number;
 }
 
 export interface BridgeCallbacks {

@@ -19,7 +19,9 @@ import {
 const editorWrap = document.getElementById("editor")!;
 const outlineBody = document.getElementById("outline-body")!;
 const outlinePanel = document.getElementById("outline")!;
+const outlineResizer = document.getElementById("outline-resizer")!;
 const outlineBtn = document.getElementById("btn-outline")!;
+const mainEl = document.querySelector<HTMLElement>(".main")!;
 const statEl = document.getElementById("stat")!;
 const handle = document.getElementById("block-handle")!;
 const bhAdd = document.getElementById("bh-add")!;
@@ -201,10 +203,165 @@ if (!vscodeApi) {
 modeLive.addEventListener("click", () => setMode("live"));
 modeSource.addEventListener("click", () => setMode("source"));
 
-/* ---------------- 侧栏 / 重置 ---------------- */
+/* ---------------- 侧栏显隐 / 宽度拖拽 ---------------- */
 outlineBtn.addEventListener("click", () => {
   const hidden = outlinePanel.classList.toggle("hidden");
   outlineBtn.classList.toggle("active", !hidden);
+  outlineResizer.hidden = hidden;
+  view.requestMeasure();
+});
+
+const OUTLINE_DEFAULT_WIDTH = 288;
+const OUTLINE_MIN_WIDTH = 160;
+const OUTLINE_MAX_WIDTH = 640;
+/** 编辑区至少保留的宽度，避免窄窗口下大纲把正文挤没 */
+const OUTLINE_RESERVED_EDITOR = 360;
+const OUTLINE_STORAGE_KEY = "mdviewer.outlineWidth";
+
+let outlineWidth = OUTLINE_DEFAULT_WIDTH;
+/** 用户期望宽度（未按窗口约束裁剪）；窗口变化时据此重新裁剪 */
+let preferredOutlineWidth = OUTLINE_DEFAULT_WIDTH;
+
+function clampOutlineWidth(width: number): number {
+  const available = mainEl.clientWidth - OUTLINE_RESERVED_EDITOR;
+  const max = Math.max(OUTLINE_MIN_WIDTH, Math.min(OUTLINE_MAX_WIDTH, available));
+  return Math.round(Math.min(max, Math.max(OUTLINE_MIN_WIDTH, width)));
+}
+
+function readSavedOutlineWidth(): number | null {
+  let raw: unknown;
+  if (vscodeApi) {
+    const state = vscodeApi.getState();
+    raw = state && typeof state === "object" ? (state as { outlineWidth?: unknown }).outlineWidth : undefined;
+  } else {
+    try {
+      raw = localStorage.getItem(OUTLINE_STORAGE_KEY);
+    } catch {
+      raw = undefined;
+    }
+  }
+  const value = typeof raw === "string" && raw !== "" ? Number(raw) : raw;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function saveOutlineWidth(width: number) {
+  if (vscodeApi) {
+    if (bridge) bridge.setPersistedState({ outlineWidth: width });
+    else {
+      const state = vscodeApi.getState();
+      vscodeApi.setState({ ...(state && typeof state === "object" ? state : {}), outlineWidth: width });
+    }
+    return;
+  }
+  try {
+    localStorage.setItem(OUTLINE_STORAGE_KEY, String(width));
+  } catch {
+    /* 隐私模式等不可写场景：仅本次会话生效 */
+  }
+}
+
+function renderOutlineWidth() {
+  outlineWidth = clampOutlineWidth(preferredOutlineWidth);
+  outlinePanel.style.width = `${outlineWidth}px`;
+  outlineResizer.setAttribute("aria-valuenow", String(outlineWidth));
+}
+
+function setOutlineWidth(width: number, persist: boolean) {
+  preferredOutlineWidth = width;
+  renderOutlineWidth();
+  if (persist) saveOutlineWidth(outlineWidth);
+}
+
+preferredOutlineWidth = readSavedOutlineWidth() ?? OUTLINE_DEFAULT_WIDTH;
+renderOutlineWidth();
+
+let resizePointerId: number | null = null;
+let resizeStartX = 0;
+let resizeStartWidth = 0;
+let resizeRaf = 0;
+let resizePending: number | null = null;
+
+function flushPendingResize(persist: boolean) {
+  if (resizeRaf) {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = 0;
+  }
+  if (resizePending !== null) {
+    const next = resizePending;
+    resizePending = null;
+    setOutlineWidth(next, persist);
+  }
+}
+
+outlineResizer.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || outlinePanel.classList.contains("hidden")) return;
+  e.preventDefault();
+  resizePointerId = e.pointerId;
+  resizeStartX = e.clientX;
+  resizeStartWidth = outlineWidth;
+  resizePending = null;
+  outlineResizer.setPointerCapture(e.pointerId);
+  outlineResizer.classList.add("dragging");
+  document.body.classList.add("resizing-outline");
+});
+
+outlineResizer.addEventListener("pointermove", (e) => {
+  if (resizePointerId !== e.pointerId) return;
+  resizePending = resizeStartWidth + (e.clientX - resizeStartX);
+  if (resizeRaf) return;
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = 0;
+    if (resizePending === null) return;
+    const next = resizePending;
+    resizePending = null;
+    // 拖动过程只改视觉宽度，不写持久化；松手时统一落盘
+    setOutlineWidth(next, false);
+  });
+});
+
+function finishOutlineResize(e: PointerEvent, commit: boolean) {
+  if (resizePointerId !== e.pointerId) return;
+  resizePointerId = null;
+  if (commit) {
+    const finalWidth = clampOutlineWidth(resizeStartWidth + (e.clientX - resizeStartX));
+    resizePending = finalWidth;
+  }
+  flushPendingResize(commit);
+  outlineResizer.classList.remove("dragging");
+  document.body.classList.remove("resizing-outline");
+  if (outlineResizer.hasPointerCapture(e.pointerId)) {
+    outlineResizer.releasePointerCapture(e.pointerId);
+  }
+  window.getSelection()?.removeAllRanges();
+  view.requestMeasure();
+}
+
+outlineResizer.addEventListener("pointerup", (e) => finishOutlineResize(e, true));
+outlineResizer.addEventListener("pointercancel", (e) => finishOutlineResize(e, false));
+outlineResizer.addEventListener("lostpointercapture", (e) => finishOutlineResize(e, false));
+
+outlineResizer.addEventListener("dblclick", () => {
+  resizePointerId = null;
+  flushPendingResize(false);
+  setOutlineWidth(OUTLINE_DEFAULT_WIDTH, true);
+  view.requestMeasure();
+});
+
+outlineResizer.addEventListener("keydown", (e) => {
+  const step = e.shiftKey ? 48 : 16;
+  let next: number | null = null;
+  if (e.key === "ArrowLeft") next = outlineWidth - step;
+  else if (e.key === "ArrowRight") next = outlineWidth + step;
+  else if (e.key === "Home") next = OUTLINE_DEFAULT_WIDTH;
+  if (next === null) return;
+  e.preventDefault();
+  setOutlineWidth(next, true);
+  view.requestMeasure();
+});
+
+window.addEventListener("resize", () => {
+  if (resizePointerId !== null) return;
+  renderOutlineWidth();
 });
 
 document.getElementById("btn-reset")!.addEventListener("click", () => resetToSample());
