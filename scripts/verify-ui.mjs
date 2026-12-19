@@ -127,6 +127,301 @@ report.tableStyle = await page.evaluate(() => {
 });
 await page.screenshot({ path: "scripts/ui-table.png" });
 
+// 表格内编辑 -> 离开后 widget 反映最新内容
+const tableEdit = await page.evaluate(() => {
+  const v = window.__editor.view;
+  const doc = v.state.doc.toString();
+  const idx = doc.indexOf("C++");
+  v.dispatch({ changes: { from: idx, to: idx, insert: "NEW " }, selection: { anchor: idx + 4 } });
+  return { idx };
+});
+await page.waitForTimeout(150);
+const tableWhileEditing = await page.evaluate(
+  () => document.querySelectorAll(".cm-md-table").length,
+);
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  v.dispatch({ selection: { anchor: 0 } });
+});
+await page.waitForTimeout(200);
+report.tableEdit = await page.evaluate(() => ({
+  whileEditingWidgets: 0,
+  cells: [...document.querySelectorAll(".cm-md-table td")].map((e) => e.textContent),
+}));
+report.tableEdit.whileEditingWidgets = tableWhileEditing;
+report.tableEdit.ok = report.tableEdit.cells.some((t) => t.includes("NEW C++"));
+void tableEdit;
+
+/* ================= 新增：图片 / 链接 / 代码复制 / 搜索 ================= */
+await page.evaluate(() => {
+  document.getElementById("settings-menu").hidden = true;
+});
+await page.click("#btn-reset");
+await page.waitForTimeout(250);
+
+report.image = await page.evaluate(() => {
+  const img = document.querySelector(".cm-md-image");
+  return {
+    count: document.querySelectorAll(".cm-md-image").length,
+    src: img?.getAttribute("src") ?? null,
+    complete: img?.complete ?? false,
+    naturalWidth: img?.naturalWidth ?? 0,
+  };
+});
+const imgBox = await page.locator(".cm-md-image").first().boundingBox();
+if (imgBox) {
+  await page.mouse.click(imgBox.x + imgBox.width / 2, imgBox.y + imgBox.height / 2);
+  await page.waitForTimeout(150);
+}
+report.imageClick = await page.evaluate(() => ({
+  images: document.querySelectorAll(".cm-md-image").length,
+  sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+    l.textContent.includes("!["),
+  ),
+}));
+await page.click("#btn-reset");
+await page.waitForTimeout(200);
+
+await page.evaluate(() => {
+  window.__copied = null;
+  navigator.clipboard.writeText = async (t) => {
+    window.__copied = t;
+  };
+});
+await page.locator(".cm-md-copy-btn").first().click();
+await page.waitForTimeout(150);
+report.copyCode = await page.evaluate(() => ({
+  copied: window.__copied?.includes("function greet") ?? false,
+  label: document.querySelector(".cm-md-copy-btn")?.textContent,
+}));
+
+await page.evaluate(() => {
+  window.__opened = [];
+  window.open = (...args) => {
+    window.__opened.push(args[0]);
+    return null;
+  };
+  const linkEl = [...document.querySelectorAll(".cm-md-link")].find((e) =>
+    e.textContent.includes("链接"),
+  );
+  if (!linkEl) return;
+  const r = linkEl.getBoundingClientRect();
+  linkEl.dispatchEvent(
+    new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      clientX: r.left + 4,
+      clientY: r.top + r.height / 2,
+      button: 0,
+      ctrlKey: true,
+    }),
+  );
+});
+report.linkOpen = await page.evaluate(() => window.__opened);
+
+await page.click("#btn-search");
+await page.waitForTimeout(150);
+report.searchPanel = await page.evaluate(() => {
+  const panel = document.querySelector(".cm-panels");
+  const s = panel ? getComputedStyle(panel) : null;
+  return {
+    exists: !!panel,
+    bg: s?.backgroundColor ?? null,
+    color: s?.color ?? null,
+    hasInput: !!document.querySelector(".cm-textfield"),
+  };
+});
+await page.evaluate(() => document.querySelector(".cm-search button[name='close']")?.click());
+await page.waitForTimeout(100);
+
+/* ================= 新增：输入手感（Enter/Tab/快捷键/格式边界） ================= */
+const pressKeys = async (doc, cursor, keys) => {
+  await page.evaluate(
+    ({ doc, cursor }) => {
+      const v = window.__editor.view;
+      v.dispatch({
+        changes: { from: 0, to: v.state.doc.length, insert: doc },
+        selection: { anchor: cursor },
+      });
+      v.focus();
+    },
+    { doc, cursor },
+  );
+  for (const k of keys) await page.keyboard.press(k);
+  return page.evaluate(() => window.__editor.view.state.doc.toString());
+};
+
+report.keymap = {
+  ul: await pressKeys("- item", 6, ["Enter"]),
+  ol: await pressKeys("1. one", 6, ["Enter"]),
+  task: await pressKeys("- [x] done", 10, ["Enter"]),
+  quote: await pressKeys("> quote", 7, ["Enter"]),
+  exitEmpty: await pressKeys("- item\n- ", 9, ["Enter"]),
+  codeEnter: await pressKeys("```md\n- item\n```", 12, ["Enter"]),
+  tabIndent: await pressKeys("- item", 6, ["Tab"]),
+  shiftTab: await pressKeys("  - item", 8, ["Shift+Tab"]),
+};
+
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: "bold italic" },
+    selection: { anchor: 0 },
+  });
+  v.focus();
+});
+await page.keyboard.press("Shift+End");
+await page.keyboard.press("Control+b");
+const boldOn = await page.evaluate(() => window.__editor.view.state.doc.toString());
+await page.keyboard.press("Control+b");
+const boldOff = await page.evaluate(() => window.__editor.view.state.doc.toString());
+report.shortcuts = { boldOn, boldOff };
+
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: "a **bold** b" },
+    selection: { anchor: 2, head: 10 },
+  });
+  v.focus();
+});
+await page.click('[data-format="bold"]');
+report.unwrapSelection = await page.evaluate(() =>
+  window.__editor.view.state.doc.toString(),
+);
+
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: "one two" },
+    selection: { anchor: 0 },
+  });
+  const ES = v.state.selection.constructor;
+  v.dispatch({ selection: ES.create([ES.range(0, 3), ES.range(4, 7)], 0) });
+  v.focus();
+});
+await page.click('[data-format="bold"]');
+report.multiSelectionBold = await page.evaluate(() =>
+  window.__editor.view.state.doc.toString(),
+);
+
+/* ================= 新增：文件闭环 ================= */
+await page.click("#btn-reset");
+await page.waitForTimeout(200);
+
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  v.dispatch({ changes: { from: 0, to: 0, insert: "DRAFT " } });
+});
+await page.waitForTimeout(400);
+report.dirtyState = await page.evaluate(() => ({
+  dirtyVisible: !document.getElementById("dirty-dot").hidden,
+  titleHasDot: document.title.startsWith("• "),
+  draftSaved: (JSON.parse(localStorage.getItem("mdviewer:draft:v1") || "{}").content || "").startsWith(
+    "DRAFT ",
+  ),
+}));
+
+await page.click("#btn-reset");
+await page.waitForTimeout(200);
+await page.setInputFiles("#file-input", {
+  name: "hello.md",
+  mimeType: "text/markdown",
+  buffer: Buffer.from("# Hello\n\n这是 **测试** 文件。\n"),
+});
+await page.waitForTimeout(350);
+report.openFile = await page.evaluate(() => ({
+  name: document.getElementById("doc-name").textContent,
+  dirtyHidden: document.getElementById("dirty-dot").hidden,
+  docStart: window.__editor.view.state.doc.toString().slice(0, 20),
+  toast: document.getElementById("toast").hidden ? null : document.getElementById("toast").textContent,
+}));
+
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  v.dispatch({ changes: { from: v.state.doc.length, to: v.state.doc.length, insert: "\n新增一行" } });
+  window.__written = null;
+  window.__pickerCalls = 0;
+  window.showSaveFilePicker = async () => {
+    window.__pickerCalls++;
+    return {
+      name: "hello.md",
+      createWritable: async () => ({
+        write: async (t) => {
+          window.__written = t;
+        },
+        close: async () => {},
+      }),
+    };
+  };
+  v.focus();
+});
+await page.keyboard.press("Control+s");
+await page.waitForTimeout(300);
+report.saveFile = await page.evaluate(() => ({
+  wroteNewLine: window.__written?.includes("新增一行") ?? false,
+  pickerCalls: window.__pickerCalls,
+  dirtyHidden: document.getElementById("dirty-dot").hidden,
+  title: document.title,
+}));
+await page.evaluate(() => {
+  window.__written = null;
+});
+await page.click("#btn-save");
+await page.waitForTimeout(300);
+report.saveReusesHandle = await page.evaluate(() => ({
+  wrote: !!window.__written,
+  pickerCalls: window.__pickerCalls,
+}));
+
+await page.evaluate(() => {
+  window.__openClicked = 0;
+  document.getElementById("file-input").click = () => {
+    window.__openClicked++;
+  };
+});
+await page.keyboard.press("Control+o");
+await page.waitForTimeout(100);
+report.ctrlOpen = await page.evaluate(() => window.__openClicked);
+
+await page.evaluate(() => {
+  const dt = new DataTransfer();
+  dt.items.add(new File(["- 拖拽进来的文件\n"], "drop.md", { type: "text/markdown" }));
+  const target = document.querySelector(".cm-editor");
+  target.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+});
+report.dropTarget = await page.evaluate(() =>
+  document.querySelector(".cm-editor").classList.contains("drop-target"),
+);
+await page.evaluate(() => {
+  const dt = new DataTransfer();
+  dt.items.add(new File(["- 拖拽进来的文件\n"], "drop.md", { type: "text/markdown" }));
+  const target = document.querySelector(".cm-editor");
+  target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+});
+await page.waitForTimeout(350);
+report.dropOpen = await page.evaluate(() => ({
+  name: document.getElementById("doc-name").textContent,
+  docStart: window.__editor.view.state.doc.toString().slice(0, 20),
+}));
+
+// 未保存修改 + 刷新恢复草稿
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  v.dispatch({ changes: { from: v.state.doc.length, to: v.state.doc.length, insert: "\nDRAFT_MARK" } });
+});
+await page.waitForTimeout(400);
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+report.draftRestore = await page.evaluate(() => ({
+  name: document.getElementById("doc-name").textContent,
+  dirtyVisible: !document.getElementById("dirty-dot").hidden,
+  restored: window.__editor.view.state.doc.toString().includes("DRAFT_MARK"),
+}));
+await page.click("#btn-reset");
+await page.waitForTimeout(200);
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");

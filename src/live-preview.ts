@@ -18,24 +18,111 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { StateField, type EditorSelection, type EditorState, type Range } from "@codemirror/state";
+import { StateField, type EditorSelection, type EditorState, type Extension, type Range } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
+import { copyTextToClipboard, isSafeLink, openExternalLink, type EditorHost } from "./host";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
 const lineDeco = (cls: string) => Decoration.line({ class: cls });
 
-/** 代码块右下角的语言标签（Typora 风格），纯视图 widget，不写回文档 */
+/** 代码块右下角的语言标签 + 复制按钮（Typora 风格），纯视图 widget，不写回文档 */
 class LangBadge extends WidgetType {
-  constructor(readonly lang: string) { super(); }
-  eq(other: LangBadge) { return other.lang === this.lang; }
+  constructor(
+    readonly lang: string,
+    readonly code: string,
+    readonly host: EditorHost,
+  ) {
+    super();
+  }
+  eq(other: LangBadge) {
+    return other.lang === this.lang && other.code === this.code;
+  }
   toDOM() {
-    const span = document.createElement("span");
-    span.className = "cm-md-lang-badge";
-    span.textContent = this.lang;
-    return span;
+    const wrap = document.createElement("span");
+    wrap.className = "cm-md-code-tools";
+    if (this.lang) {
+      const badge = document.createElement("span");
+      badge.className = "cm-md-lang-badge";
+      badge.textContent = this.lang;
+      wrap.appendChild(badge);
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cm-md-copy-btn";
+    btn.textContent = "复制";
+    btn.title = "复制代码";
+    btn.setAttribute("aria-label", "复制代码");
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
+    btn.addEventListener("click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const ok = await copyTextToClipboard(this.code, this.host);
+      btn.textContent = ok ? "已复制" : "复制失败";
+      window.setTimeout(() => {
+        if (btn.isConnected) btn.textContent = "复制";
+      }, 1200);
+    });
+    wrap.appendChild(btn);
+    return wrap;
   }
   ignoreEvent() { return true; }
+}
+
+/** 解析 `![alt](src "title")`，失败返回 null（保持源码展示） */
+function parseImageSyntax(raw: string): { alt: string; src: string; title: string } | null {
+  if (!raw.startsWith("![") || !raw.endsWith(")")) return null;
+  const close = raw.indexOf("](");
+  if (close === -1) return null;
+  const alt = raw.slice(2, close).replace(/\\([\\[\]])/g, "$1");
+  let rest = raw.slice(close + 2, -1).trim();
+  let src = "";
+  let title = "";
+  if (rest.startsWith("<")) {
+    const gt = rest.indexOf(">");
+    if (gt === -1) return null;
+    src = rest.slice(1, gt);
+    rest = rest.slice(gt + 1).trim();
+  } else {
+    const m = /^(\S+)(?:\s+([\s\S]*))?$/.exec(rest);
+    if (!m) return null;
+    src = m[1];
+    rest = (m[2] ?? "").trim();
+  }
+  if (!src) return null;
+  if (rest) title = rest.replace(/^["']|["']$/g, "");
+  return { alt, src, title };
+}
+
+/** 行内图片 widget：懒加载、失败回退为替代文字 */
+class ImageWidget extends WidgetType {
+  constructor(readonly alt: string, readonly src: string, readonly title: string) { super(); }
+  eq(other: ImageWidget) {
+    return other.src === this.src && other.alt === this.alt && other.title === this.title;
+  }
+  toDOM() {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-md-image-wrap";
+    const img = document.createElement("img");
+    img.className = "cm-md-image";
+    img.src = this.src;
+    img.alt = this.alt;
+    img.loading = "lazy";
+    img.decoding = "async";
+    if (this.title) img.title = this.title;
+    const fallback = document.createElement("span");
+    fallback.className = "cm-md-image-fallback";
+    fallback.hidden = true;
+    fallback.textContent = `[图片加载失败：${this.alt || this.src}]`;
+    img.addEventListener("error", () => {
+      img.hidden = true;
+      fallback.hidden = false;
+    });
+    wrap.append(img, fallback);
+    return wrap;
+  }
+  /** 允许点击图片后把光标放进源码（露出 Markdown 语法） */
+  ignoreEvent() { return false; }
 }
 
 /**
@@ -165,7 +252,31 @@ function parseTable(
   return { rows, aligns };
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
+/** 从语法树节点中取出链接目标 URL */
+function linkUrlOf(state: EditorState, node: SyntaxNode): string | null {
+  for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.name === "URL") return state.sliceDoc(ch.from, ch.to).trim();
+  }
+  const raw = state.sliceDoc(node.from, node.to);
+  const m = /\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/.exec(raw);
+  return m ? m[1].trim() : null;
+}
+
+/** 光标位置的祖先链里是否有可打开的链接（含自动链接） */
+function findLinkAt(state: EditorState, pos: number): string | null {
+  const node = syntaxTree(state).resolveInner(pos, -1);
+  for (let n: SyntaxNode | null = node; n; n = n.parent) {
+    if (n.name === "Image") return null;
+    if (n.name === "Link") return linkUrlOf(state, n);
+    if (n.name === "URL" || n.name === "Autolink") {
+      const raw = state.sliceDoc(n.from, n.to).trim().replace(/^<|>$/g, "");
+      if (isSafeLink(raw)) return raw;
+    }
+  }
+  return null;
+}
+
+function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
   const { state } = view;
   const sel = state.selection;
   const doc = state.doc;
@@ -197,6 +308,27 @@ function buildDecorations(view: EditorView): DecorationSet {
         const nFrom = ref.from;
         const nTo = ref.to;
         if (nFrom === nTo) return;
+
+        // ---- 图片：非编辑态整段替换为图片 widget（光标进入范围则露出源码）----
+        if (name === "Image") {
+          if (!touches(sel, nFrom, nTo)) {
+            const info = parseImageSyntax(state.sliceDoc(nFrom, nTo));
+            if (info) {
+              let src = info.src;
+              if (host.resolveImageSrc) src = host.resolveImageSrc(src);
+              if (!/^\s*javascript:/i.test(src)) {
+                out.push(
+                  Decoration.replace({
+                    widget: new ImageWidget(info.alt, src, info.title),
+                  }).range(nFrom, nTo),
+                );
+                return false;
+              }
+            }
+          }
+          // 编辑态：继续遍历子节点（标记不会被隐藏），展示源码供修改
+          return;
+        }
 
         // ---- 块级标题 ----
         const hMatch = /^(ATXHeading|SetextHeading)([1-6])$/.exec(name);
@@ -234,8 +366,10 @@ function buildDecorations(view: EditorView): DecorationSet {
 
           // 收集子节点：CodeMark(开)、CodeInfo(语言)、CodeText、CodeMark(闭)
           let lang = "";
+          let code = "";
           for (let ch = block.firstChild; ch; ch = ch.nextSibling) {
             if (ch.name === "CodeInfo") lang = state.sliceDoc(ch.from, ch.to).trim();
+            else if (ch.name === "CodeText") code = state.sliceDoc(ch.from, ch.to);
           }
 
           if (!blockActive) {
@@ -252,8 +386,13 @@ function buildDecorations(view: EditorView): DecorationSet {
             // 折叠开始围栏行（```lang），结束围栏行保留用于放语言标签
             addLineClass(firstLn, "cm-md-fence-line");
             const endFence = doc.line(lastLn);
-            if (lang) {
-              out.push(Decoration.widget({ widget: new LangBadge(lang), side: 1 }).range(endFence.from));
+            if (lang || code.trim()) {
+              out.push(
+                Decoration.widget({
+                  widget: new LangBadge(lang, code.replace(/\n$/, ""), host),
+                  side: 1,
+                }).range(endFence.from),
+              );
             }
           } else {
             // 光标在块内：显示源码，但仍给代码内容加底色
@@ -325,12 +464,21 @@ function buildDecorations(view: EditorView): DecorationSet {
         // ---- 内容样式：只给「非标记」部分加 class，避免与 replace 重叠 ----
         const cls = CONTENT_STYLE[name];
         if (cls) {
-          // Link/Image：给所有非标记、非 URL 的子节点加样式（即 label）
-          if (name === "Link" || name === "Image") {
+          // Link 的 label 是 [ ] 两个 LinkMark 之间的文本（语法树里不是子节点）
+          if (name === "Link") {
+            let labelFrom = -1;
+            let labelTo = -1;
             for (let ch = ref.node.firstChild; ch; ch = ch.nextSibling) {
-              if (ch.name !== "LinkMark" && ch.name !== "URL" && ch.to > ch.from) {
-                out.push(mark(cls).range(ch.from, ch.to));
+              if (ch.name !== "LinkMark") continue;
+              const t = state.sliceDoc(ch.from, ch.to);
+              if (t === "[" && labelFrom < 0) labelFrom = ch.to;
+              else if (t === "]" && labelFrom >= 0) {
+                labelTo = ch.from;
+                break;
               }
+            }
+            if (labelFrom >= 0 && labelTo > labelFrom) {
+              out.push(mark(cls).range(labelFrom, labelTo));
             }
           } else {
             // 其余：裁掉首尾标记子节点，只给正文加样式
@@ -361,67 +509,243 @@ function buildDecorations(view: EditorView): DecorationSet {
   return Decoration.set(out, true);
 }
 
-export const livePreview = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
+/**
+ * 空选区（单光标）的廉价签名：行号 + 光标所在语法节点祖先链。
+ * 光标只在同一节点内移动（例如在普通正文中左右移动）时签名不变，可跳过重建。
+ */
+function emptyCursorKey(state: EditorState): string | null {
+  const sel = state.selection;
+  if (sel.ranges.length !== 1 || !sel.main.empty) return null;
+  const head = sel.main.head;
+  const line = state.doc.lineAt(head).number;
+  const parts: string[] = [];
+  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(head, -1); n; n = n.parent) {
+    parts.push(`${n.name}:${n.from}-${n.to}`);
+    if (n.name === "Document") break;
+  }
+  return `${line}|${parts.join(",")}`;
+}
 
-    constructor(view: EditorView) {
-      this.decorations = buildDecorations(view);
-    }
+export function createLivePreview(host: EditorHost): Extension {
+  const plugin = ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      cursorKey: string | null;
 
-    update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
-        this.decorations = buildDecorations(update.view);
+      constructor(view: EditorView) {
+        this.decorations = buildDecorations(view, host);
+        this.cursorKey = emptyCursorKey(view.state);
       }
-    }
-  },
-  { decorations: (v) => v.decorations },
-);
+
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.viewportChanged) {
+          this.decorations = buildDecorations(update.view, host);
+          this.cursorKey = emptyCursorKey(update.state);
+          return;
+        }
+        if (update.selectionSet) {
+          const key = emptyCursorKey(update.state);
+          if (key !== null && key === this.cursorKey) return;
+          this.decorations = buildDecorations(update.view, host);
+          this.cursorKey = key;
+        }
+      }
+    },
+    { decorations: (v) => v.decorations },
+  );
+
+  // Ctrl/Cmd + 点击链接：交给 host.openLink（默认 window.open，协议白名单校验）
+  const linkClickHandler = EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (event.button !== 0 || !(event.metaKey || event.ctrlKey)) return false;
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (pos == null) return false;
+      const url = findLinkAt(view.state, pos);
+      if (!url || !openExternalLink(url, host)) return false;
+      event.preventDefault();
+      return true;
+    },
+  });
+
+  return [plugin, linkClickHandler];
+}
 
 /**
  * 表格必须用 StateField 提供 block decoration —— CM6 硬性规定
  * "Block decorations may not be specified via plugins"。
- * 逻辑与 ViewPlugin 一致：只处理可见范围，光标进入表格则露出源码。
+ *
+ * 性能要点：
+ * - 首次（create / 重建）做一次全文扫描，缓存表格区间、数据与当前是否激活。
+ * - 普通编辑（不在表格内）只通过 changes 映射区间与 DecorationSet，不做全文解析。
+ * - 在表格内编辑时标记 dirty，光标仍在该表内则跳过 widget；离开时再统一重建。
+ * - 选区只在「是否落在某张表内」发生变化时才重建 decoration，否则直接复用。
  */
-function buildTableDecorations(state: EditorState): DecorationSet {
-  const doc = state.doc;
-  const sel = state.selection;
-  const out: Range<Decoration>[] = [];
-  // 强制解析到文档末尾（上限 20ms），确保视口外的表格也能被解析到
-  const tree = ensureSyntaxTree(state, doc.length, 20) ?? syntaxTree(state);
+type Align = "left" | "center" | "right";
 
-  // 表格块数量通常很少，全文档遍历开销可忽略；避免依赖 view（StateField 拿不到）
+interface TableData {
+  /** block decoration 需要整行范围：首行行首到末行行尾 */
+  from: number;
+  to: number;
+  rows: string[][];
+  aligns: Align[];
+  /** 表格内容被编辑过但尚未重新解析 */
+  dirty: boolean;
+}
+
+interface TableState {
+  tables: TableData[];
+  deco: DecorationSet;
+  active: boolean[];
+}
+
+function tableFromNode(state: EditorState, node: SyntaxNode): TableData {
+  const doc = state.doc;
+  const firstLn = doc.lineAt(node.from).number;
+  const lastLn = doc.lineAt(Math.max(node.from, node.to - 1)).number;
+  const { rows, aligns } = parseTable(state, node);
+  return {
+    from: doc.line(firstLn).from,
+    to: doc.line(lastLn).to,
+    rows,
+    aligns,
+    dirty: false,
+  };
+}
+
+/** 全文档扫描表格（只在初始化、表格结构变化或离开被编辑的表格时调用） */
+function collectTables(state: EditorState): TableData[] {
+  const tables: TableData[] = [];
+  const tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state);
   tree.iterate({
     enter(ref) {
-      if (ref.name !== "Table") return;
-      const firstLn = doc.lineAt(ref.from).number;
-      const lastLn = doc.lineAt(Math.max(ref.from, ref.to - 1)).number;
-      // 光标是否落在表格任意一行
-      let active = false;
-      for (const r of sel.ranges) {
-        const ln = doc.lineAt(r.head).number;
-        if (ln >= firstLn && ln <= lastLn) { active = true; break; }
+      if (ref.name === "Table") {
+        tables.push(tableFromNode(state, ref.node));
+        return false;
       }
-      if (active) return;
-      const from = doc.line(firstLn).from;
-      const to = doc.line(lastLn).to;
-      const { rows, aligns } = parseTable(state, ref.node);
-      out.push(
-        Decoration.replace({ block: true, widget: new TableWidget(rows, aligns) }).range(from, to),
-      );
     },
   });
+  return tables;
+}
+
+function isTableActive(table: TableData, state: EditorState): boolean {
+  const doc = state.doc;
+  const from = Math.min(table.from, doc.length);
+  const to = Math.min(Math.max(table.from, table.to - 1), doc.length);
+  const firstLn = doc.lineAt(from).number;
+  const lastLn = doc.lineAt(to).number;
+  for (const r of state.selection.ranges) {
+    const a = doc.lineAt(r.from).number;
+    const b = doc.lineAt(r.to).number;
+    if (b >= firstLn && a <= lastLn) return true;
+  }
+  return false;
+}
+
+function computeActive(tables: TableData[], state: EditorState): boolean[] {
+  return tables.map((t) => isTableActive(t, state));
+}
+
+function buildTableDeco(state: EditorState, tables: TableData[], active: boolean[]): DecorationSet {
+  const doc = state.doc;
+  const out: Range<Decoration>[] = [];
+  for (let i = 0; i < tables.length; i++) {
+    const t = tables[i];
+    if (active[i] || t.dirty) continue;
+    const from = Math.min(t.from, doc.length);
+    const to = Math.min(t.to, doc.length);
+    if (to <= from) continue;
+    out.push(
+      Decoration.replace({ block: true, widget: new TableWidget(t.rows, t.aligns) }).range(from, to),
+    );
+  }
   return Decoration.set(out, true);
 }
 
-export const tableField = StateField.define<DecorationSet>({
-  create: (state) => buildTableDecorations(state),
+function rebuildTables(
+  state: EditorState,
+  tables: TableData[],
+  active = computeActive(tables, state),
+): TableState {
+  return { tables, deco: buildTableDeco(state, tables, active), active };
+}
+
+function scanTables(state: EditorState): TableState {
+  return rebuildTables(state, collectTables(state));
+}
+
+function sameActive(a: boolean[], b: boolean[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function isTouched(table: TableData, ranges: Array<[number, number]>): boolean {
+  for (const [a, b] of ranges) {
+    if (a <= table.to && b >= table.from) return true;
+  }
+  return false;
+}
+
+export const tableField = StateField.define<TableState>({
+  create: (state) => scanTables(state),
   update(value, tr) {
-    const selectionChanged = !tr.startState.selection.eq(tr.state.selection);
-    if (tr.docChanged || selectionChanged) {
-      return buildTableDecorations(tr.state);
+    if (tr.docChanged) {
+      const ranges: Array<[number, number]> = [];
+      let tableLikeInsert = false;
+      tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+        if (toB > fromB) {
+          const text = tr.newDoc.sliceString(fromB, Math.min(toB, fromB + 4000));
+          if (/(?:^|\n)\s*\|[^\n]*\|/.test(text)) tableLikeInsert = true;
+        }
+      });
+      tr.changes.iterChangedRanges((fromA, toA) => {
+        ranges.push([fromA, toA]);
+      });
+
+      // 插入/粘贴了整行表格语法：结构可能新增，直接重建一次
+      if (tableLikeInsert) return scanTables(tr.state);
+
+      if (value.tables.some((t) => isTouched(t, ranges))) {
+        // 改动碰到表格：若光标已不在对应表内（程序化改动/跨表删除）则重建；
+        // 否则只是表内编辑，标记 dirty、先跳过该表 widget，离开时再统一重建
+        const inactiveTouched = value.tables.some(
+          (t) => isTouched(t, ranges) && !isTableActive(t, tr.state),
+        );
+        if (inactiveTouched) return scanTables(tr.state);
+        const tables = value.tables
+          .map((t) => ({
+            ...t,
+            from: tr.changes.mapPos(t.from, 1),
+            to: tr.changes.mapPos(t.to, -1),
+            dirty: t.dirty || isTouched(t, ranges),
+          }))
+          .filter((t) => t.to > t.from);
+        return rebuildTables(tr.state, tables);
+      }
+
+      // 普通编辑（不在任何表格内）：只映射区间与已有 decoration
+      const tables = value.tables
+        .map((t) => ({
+          ...t,
+          from: tr.changes.mapPos(t.from, 1),
+          to: tr.changes.mapPos(t.to, -1),
+        }))
+        .filter((t) => t.to > t.from);
+      const active = computeActive(tables, tr.state);
+      if (sameActive(active, value.active)) {
+        return { tables, deco: value.deco.map(tr.changes), active };
+      }
+      return rebuildTables(tr.state, tables, active);
     }
-    return value;
+
+    // 仅选区变化
+    const active = computeActive(value.tables, tr.state);
+    // 离开一张 dirty 表：此时才重新解析，把编辑结果反映到 widget
+    if (value.tables.some((t, i) => t.dirty && !active[i])) {
+      return scanTables(tr.state);
+    }
+    if (sameActive(active, value.active)) return value;
+    return rebuildTables(tr.state, value.tables, active);
   },
-  provide: (f) => EditorView.decorations.from(f),
+  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });

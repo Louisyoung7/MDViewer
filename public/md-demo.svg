@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="170" viewBox="0 0 640 170">
+  <rect width="640" height="170" rx="10" fill="#21252b"/>
+  <rect x="1" y="1" width="638" height="168" rx="10" fill="none" stroke="#3e4452"/>
+  <circle cx="40" cy="34" r="5" fill="#e06c75"/>
+  <circle cx="60" cy="34" r="5" fill="#e5c07b"/>
+  <circle cx="80" cy="34" r="5" fill="#98c379"/>
+  <text x="40" y="90" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="600" fill="#d7dae0">Live Preview</text>
+  <text x="40" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" fill="#7f848e">Markdown 文档始终是字符串，渲染只是叠加的 decoration</text>
+  <rect x="500" y="58" width="100" height="32" rx="6" fill="rgba(97,175,239,0.16)" stroke="#61afef"/>
+  <text x="550" y="79" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#61afef">CodeMirror 6</text>
+</svg>

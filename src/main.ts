@@ -2,6 +2,7 @@ import "./style.css";
 import { undo, redo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { createEditor, type Mode } from "./editor";
+import { FileManager, readDraft } from "./file";
 import { extractHeadings, Outline } from "./outline";
 import { SAMPLE, stressDoc } from "./sample";
 import {
@@ -25,16 +26,35 @@ const settingsBtn = document.getElementById("btn-settings")!;
 const settingsMenu = document.getElementById("settings-menu")!;
 const modeLive = document.getElementById("mode-live")!;
 const modeSource = document.getElementById("mode-source")!;
+const docName = document.getElementById("doc-name")!;
+const dirtyDot = document.getElementById("dirty-dot")!;
+const fileInput = document.getElementById("file-input") as HTMLInputElement;
+const toast = document.getElementById("toast")!;
 
 let currentLine = 1;
 let debounce: number | undefined;
+let toastTimer: number | undefined;
+
+function showToast(message: string) {
+  toast.textContent = message;
+  toast.hidden = false;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toast.hidden = true;
+  }, 1800);
+}
 
 const outline = new Outline(outlineBody, (line) => jumpToLine(line));
 
+const draft = readDraft();
+const initialDoc = draft?.content ?? SAMPLE;
+let fileManager: FileManager | undefined;
+
 const editor = createEditor({
   parent: editorWrap,
-  doc: SAMPLE,
+  doc: initialDoc,
   onChange: (doc) => {
+    fileManager?.noteChange();
     window.clearTimeout(debounce);
     debounce = window.setTimeout(() => {
       updateStat(doc);
@@ -86,6 +106,30 @@ function replaceDoc(doc: string) {
   view.focus();
 }
 
+const fm = new FileManager({
+  view,
+  getDoc: () => view.state.doc.toString(),
+  applyDoc: (doc) => replaceDoc(doc),
+  openInput: fileInput,
+  initialName: draft?.name ?? "未命名.md",
+  initialSaved: draft?.saved ?? SAMPLE,
+  onState: (state) => {
+    docName.textContent = state.name;
+    docName.title = state.name;
+    dirtyDot.hidden = !state.dirty;
+    document.title = `${state.dirty ? "• " : ""}${state.name} — Markdown Live Preview`;
+  },
+  onStatus: showToast,
+});
+fileManager = fm;
+(window as unknown as { __fileManager: FileManager }).__fileManager = fm;
+
+function resetToSample() {
+  replaceDoc(SAMPLE);
+  fm.setBaseline("未命名.md", SAMPLE);
+  fm.clearDraft();
+}
+
 /* ---------------- 初始化 ---------------- */
 updateStat();
 refreshOutline();
@@ -106,7 +150,9 @@ outlineBtn.addEventListener("click", () => {
   outlineBtn.classList.toggle("active", !hidden);
 });
 
-document.getElementById("btn-reset")!.addEventListener("click", () => replaceDoc(SAMPLE));
+document.getElementById("btn-reset")!.addEventListener("click", () => resetToSample());
+document.getElementById("btn-open")!.addEventListener("click", () => fm.requestOpen());
+document.getElementById("btn-save")!.addEventListener("click", () => void fm.save());
 
 /* ---------------- 顶部格式化按钮 ---------------- */
 const formatActions: Record<string, () => void> = {
@@ -144,7 +190,7 @@ document.getElementById("btn-search")!.addEventListener("click", () => {
   openSearchPanel(view);
 });
 document.getElementById("btn-export")!.addEventListener("click", () => {
-  exportMarkdown(view.state.doc.toString());
+  exportMarkdown(view.state.doc.toString(), fm.currentName);
 });
 
 settingsBtn.addEventListener("click", (e) => {
@@ -161,9 +207,15 @@ settingsMenu.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-menu]");
   if (!b) return;
   settingsMenu.hidden = true;
-  if (b.dataset.menu === "reset") replaceDoc(SAMPLE);
-  if (b.dataset.menu === "stress") replaceDoc(stressDoc());
-  if (b.dataset.menu === "export") exportMarkdown(view.state.doc.toString());
+  if (b.dataset.menu === "open") fm.requestOpen();
+  if (b.dataset.menu === "save") void fm.save();
+  if (b.dataset.menu === "reset") resetToSample();
+  if (b.dataset.menu === "stress") {
+    replaceDoc(stressDoc());
+    fm.setBaseline("压力测试.md", "");
+    showToast("已生成压力测试文档");
+  }
+  if (b.dataset.menu === "export") exportMarkdown(view.state.doc.toString(), fm.currentName);
 });
 
 /* ---------------- 段落左侧悬浮手柄（+ / 拖拽点） ---------------- */

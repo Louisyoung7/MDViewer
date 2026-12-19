@@ -11,6 +11,8 @@ export const SAMPLE = `# Live Preview 演示
 正文里有 **粗体**、*斜体*、~~删除线~~、行内代码 \`const x = 1\`，
 还有 H~2~O 和 x^2^ 这样的上下标，以及一个[链接](https://example.com)。
 
+![Live Preview 示意图](/md-demo.svg "Live Preview 示意图")
+
 ### 引用与列表
 
 > 引用块会把 \`>\` 藏起来，只留一条竖线。

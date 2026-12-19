@@ -61,6 +61,11 @@ export const editorTheme = EditorView.theme(
       borderRadius: "4px",
       color: "var(--fg)",
       padding: "2px 6px",
+      outline: "none",
+    },
+    ".cm-textfield:focus": {
+      borderColor: "var(--accent)",
+      boxShadow: "0 0 0 1px var(--accent-soft)",
     },
     ".cm-button": {
       backgroundImage: "none",
@@ -69,6 +74,27 @@ export const editorTheme = EditorView.theme(
       borderRadius: "4px",
       color: "var(--fg-strong)",
     },
+    ".cm-button:hover": {
+      backgroundColor: "#3e4451",
+      borderColor: "#5b6372",
+    },
+    ".cm-button:active": { backgroundColor: "#4b5263" },
+    ".cm-search": {
+      display: "flex",
+      alignItems: "center",
+      flexWrap: "wrap",
+      gap: "4px 6px",
+      padding: "6px 8px",
+      fontSize: "12px",
+    },
+    ".cm-search label": { color: "var(--fg)", fontSize: "12px" },
+    ".cm-search button[name=close]": {
+      color: "var(--fg-dim)",
+      cursor: "pointer",
+      fontSize: "16px",
+      lineHeight: "1",
+    },
+    ".cm-search button[name=close]:hover": { color: "var(--fg-strong)" },
 
     // ---- 标题 ----
     ".cm-md-h": { fontWeight: "600", color: "#c8ccd4" },
@@ -107,8 +133,28 @@ export const editorTheme = EditorView.theme(
       padding: "1px 5px",
     },
     ".cm-md-link": { color: "var(--accent)", cursor: "pointer" },
+    ".cm-md-link:hover": { textDecoration: "underline" },
     ".cm-md-sub": { fontSize: "0.75em" },
     ".cm-md-sup": { fontSize: "0.75em", verticalAlign: "super" },
+
+    // ---- 图片 ----
+    ".cm-md-image-wrap": {
+      display: "inline-block",
+      maxWidth: "100%",
+      verticalAlign: "middle",
+      padding: "2px 0",
+    },
+    ".cm-md-image": {
+      display: "block",
+      maxWidth: "100%",
+      maxHeight: "420px",
+      borderRadius: "6px",
+    },
+    ".cm-md-image-fallback": {
+      color: "var(--fg-dim)",
+      fontSize: "0.9em",
+      fontStyle: "italic",
+    },
 
     // ---- 列表标记：无序列表渲染成圆点，有序序号弱化 ----
     ".cm-content .cm-line": { position: "relative" },
@@ -137,15 +183,38 @@ export const editorTheme = EditorView.theme(
       paddingRight: "14px",
     },
     ".cm-md-fence-line": { height: "0", lineHeight: "0", overflow: "hidden" },
-    ".cm-md-lang-badge": {
+    ".cm-md-code-tools": {
       position: "absolute",
-      right: "16px",
+      right: "14px",
       bottom: "2px",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "8px",
+      zIndex: "1",
+      pointerEvents: "none",
+    },
+    ".cm-md-lang-badge": {
       color: "var(--fg-dim)",
       fontSize: "11px",
       fontFamily: "inherit",
       pointerEvents: "none",
       textTransform: "lowercase",
+    },
+    ".cm-md-copy-btn": {
+      pointerEvents: "auto",
+      border: "0",
+      padding: "1px 5px",
+      borderRadius: "3px",
+      background: "transparent",
+      color: "var(--fg-dim)",
+      fontSize: "11px",
+      lineHeight: "1.4",
+      fontFamily: "inherit",
+      cursor: "pointer",
+    },
+    ".cm-md-copy-btn:hover": {
+      backgroundColor: "var(--panel-hover)",
+      color: "var(--fg-strong)",
     },
 
     // ---- 任务复选框 ----

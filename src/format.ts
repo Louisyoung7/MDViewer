@@ -1,24 +1,60 @@
+import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
-/** 用成对标记包裹 / 取消包裹当前选区（多选区只处理主选区） */
+/**
+ * 用成对标记包裹 / 取消包裹选区（支持多选区）。
+ * 处理三种情况：选区本身含标记、标记紧贴选区外侧、空选区插入标记对。
+ */
 export function toggleInline(view: EditorView, marker: string) {
   const { state } = view;
-  const r = state.selection.main;
-  const text = state.sliceDoc(r.from, r.to);
-  const before = state.sliceDoc(Math.max(0, r.from - marker.length), r.from);
-  const after = state.sliceDoc(r.to, Math.min(state.doc.length, r.to + marker.length));
+  const spec = state.changeByRange((r) => {
+    const text = state.sliceDoc(r.from, r.to);
+    const before = state.sliceDoc(Math.max(0, r.from - marker.length), r.from);
+    const after = state.sliceDoc(r.to, Math.min(state.doc.length, r.to + marker.length));
 
-  if (before === marker && after === marker) {
-    view.dispatch({
-      changes: { from: r.from - marker.length, to: r.to + marker.length, insert: text },
-      selection: { anchor: r.from - marker.length, head: r.to - marker.length },
-    });
-  } else {
-    view.dispatch({
+    // 1) 选区本身包含了成对标记：剥掉首尾标记
+    if (
+      text.length >= marker.length * 2 &&
+      text.startsWith(marker) &&
+      text.endsWith(marker)
+    ) {
+      const inner = text.slice(marker.length, text.length - marker.length);
+      return {
+        changes: { from: r.from, to: r.to, insert: inner },
+        range: EditorSelection.range(r.from, r.from + inner.length),
+      };
+    }
+
+    // 2) 标记紧贴选区外侧：连同标记一起删掉
+    if (before === marker && after === marker) {
+      return {
+        changes: [
+          { from: r.from - marker.length, to: r.from, insert: "" },
+          { from: r.to, to: r.to + marker.length, insert: "" },
+        ],
+        range: EditorSelection.range(r.from - marker.length, r.to - marker.length),
+      };
+    }
+
+    // 3) 空选区：插入一对标记，光标停留在中间
+    if (r.empty) {
+      return {
+        changes: { from: r.from, to: r.from, insert: marker + marker },
+        range: EditorSelection.cursor(r.from + marker.length),
+      };
+    }
+
+    // 4) 普通包裹
+    return {
       changes: { from: r.from, to: r.to, insert: marker + text + marker },
-      selection: { anchor: r.from + marker.length, head: r.from + marker.length + text.length },
-    });
-  }
+      range: EditorSelection.range(
+        r.from + marker.length,
+        r.from + marker.length + text.length,
+      ),
+    };
+  });
+
+  view.dispatch(spec);
   view.focus();
 }
 
@@ -93,12 +129,13 @@ export function insertTable(view: EditorView) {
 }
 
 /** 把当前文档导出为 .md 文件 */
-export function exportMarkdown(source: string) {
+export function exportMarkdown(source: string, fileName = "document.md") {
+  const name = /\.(md|markdown)$/i.test(fileName) ? fileName : `${fileName || "document"}.md`;
   const blob = new Blob([source], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "document.md";
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();

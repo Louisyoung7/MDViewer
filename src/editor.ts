@@ -26,7 +26,9 @@ import { GFM, Subscript, Superscript } from "@lezer/markdown";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 
-import { livePreview, tableField } from "./live-preview";
+import { createLivePreview, tableField } from "./live-preview";
+import { markdownKeymap } from "./keymap";
+import type { EditorHost } from "./host";
 import { editorTheme } from "./theme";
 
 /** 围栏代码块内的语言高亮配色 */
@@ -42,10 +44,6 @@ const codeHighlight = HighlightStyle.define([
   { tag: [t.operator, t.punctuation], color: "#d4d4d4" },
 ]);
 
-/** Live Preview 插件（含表格 StateField）放在独立 Compartment，切 Source 模式时整块卸载 */
-const previewCompartment = new Compartment();
-const liveExtensions = [livePreview, tableField];
-
 export type Mode = "live" | "source";
 
 export interface CreateEditorOptions {
@@ -53,13 +51,20 @@ export interface CreateEditorOptions {
   doc: string;
   onChange?: (doc: string) => void;
   onCursor?: (line: number) => void;
+  /** 宿主能力注入（图片地址解析、外链打开、复制），默认使用浏览器实现 */
+  host?: EditorHost;
 }
 
 export function createEditor(opts: CreateEditorOptions) {
+  /** Live Preview 插件（含表格 StateField）放在独立 Compartment，切 Source 模式时整块卸载 */
+  const previewCompartment = new Compartment();
+  const liveExtensions = [createLivePreview(opts.host ?? {}), tableField];
+
   const state = EditorState.create({
     doc: opts.doc,
     extensions: [
-      // 基础编辑能力
+      // 基础编辑能力（允许多选区，格式命令按选区逐个处理）
+      EditorState.allowMultipleSelections.of(true),
       history(),
       drawSelection(),
       dropCursor(),
@@ -73,6 +78,8 @@ export function createEditor(opts: CreateEditorOptions) {
         base: markdownLanguage,
         extensions: [GFM, Subscript, Superscript],
         codeLanguages: languages,
+        // 续行/退格/快捷键统一由 src/keymap.ts 接管，避免内置高优先级键位抢先
+        addKeymap: false,
       }),
       syntaxHighlighting(codeHighlight),
 
@@ -84,6 +91,7 @@ export function createEditor(opts: CreateEditorOptions) {
       highlightSelectionMatches(),
       autocompletion(),
       keymap.of([
+        ...markdownKeymap,
         indentWithTab,
         ...defaultKeymap,
         ...historyKeymap,
