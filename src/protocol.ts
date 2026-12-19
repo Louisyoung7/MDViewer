@@ -31,6 +31,8 @@ export interface EditorSettings {
   /** 新文档默认视图模式；已有持久化状态时以持久化状态为准 */
   defaultMode: EditorViewMode;
   showBlockHandle: boolean;
+  /** 代码块是否默认显示行号（围栏 meta 的 linenos / nolinenos 可逐块覆盖） */
+  codeLineNumbers: boolean;
   /** 新文档默认宽度 / 对齐；已有持久化状态时以持久化状态为准 */
   layout: {
     widthMode: EditorWidthMode;

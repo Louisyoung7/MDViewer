@@ -4,7 +4,8 @@ Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文�
 
 ## 功能
 
-- **Live Preview / 源码模式**：标题、粗体/斜体/删除线、行内代码、链接、图片、引用、分割线、列表、任务列表（可点击勾选）、表格（渲染态 widget）、围栏代码块（按语言高亮 + 语言徽章 + 复制按钮）。
+- **Live Preview / 源码模式**：标题、粗体/斜体/删除线、行内代码、链接、图片、引用、分割线、列表、任务列表（可点击勾选）、表格（渲染态 widget）、围栏代码块（按语言高亮 + 可点击语言徽章 + 复制按钮）。
+- **代码块**：围栏与语言标记始终隐藏，起始围栏行呈现为代码块顶部条（语言徽章 + 复制按钮在右上角），结束围栏行折叠；点击语言徽章打开选择菜单（常用语言列表 + 搜索/自由输入，支持键盘上下与 Enter），切换语言只改写围栏语言标记；点击菜单里的「显示行号」按块开关行号（写入围栏 meta 的 `linenos` / `nolinenos`）；未识别语言与 `text` / `plaintext` 回退为纯文本，不高亮也不报错；代码块内 `Ctrl/Cmd+A` 只选中当前代码块正文（再按一次全选整篇），首行 Backspace / 末行 Delete 不会破坏隐藏围栏；选区高亮绘制在代码块底色之上、文字之下，不再被代码块背景盖住。
 - **数学公式**：行内 `$...$` 与块级 `$$...$$` 由 KaTeX 渲染，点击公式或光标进入即露出源码；KaTeX 按需懒加载（纯文本文档首屏不加载），解析失败回退显示原始源码；货币 `$5`、转义 `\$`、行内代码与代码块中的 `$` 不误判。
 - **锚点链接与标题导航**：标题自动生成 GitHub 风格 slug（保留中文、标点过滤、重复标题追加 `-1`/`-2`）；渲染态点击 `[文字](#标题)` 或任意状态 `Ctrl/Cmd+点击` 即滚动到对应标题并定位光标，支持 URL 编码锚点；失效锚点以 toast 提示而非静默；悬停标题右侧出现锚点按钮，点击复制 `#slug`。
 - **左侧大纲**：按标题层级生成；折叠/展开、当前章节高亮跟随、点击跳转；**拖拽右边缘调整宽度**（160–640px，双击恢复 288px，支持键盘 `←` / `→` / `Home`）。
@@ -33,6 +34,7 @@ Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文�
 | `mdviewer.editorWidth` | `860` | 固定宽度模式下的编辑面宽度（360–2000px） |
 | `mdviewer.editorAlign` | `center` | 固定宽度模式下编辑面的对齐：`left` / `center` / `right` |
 | `mdviewer.imageSaveDir` | `assets` | 粘贴 / 拖入图片的保存目录（相对当前 Markdown 文件所在目录）；默认同级 `assets/`，留空表示同目录，支持多级如 `assets/images` |
+| `mdviewer.codeLineNumbers` | `false` | 代码块是否默认显示行号；单个代码块可用围栏语言后的 `linenos` / `nolinenos` 覆盖（也可通过语言徽章菜单切换） |
 
 排版相关直接沿用 VS Code 配置：`editor.fontFamily`、`editor.fontSize`、`editor.lineHeight`、`editor.tabSize`、`editor.wordWrap`（也可在 `[markdown]` 作用域覆盖）。`editor.wordWrap` 为 `off` 时长行不折行、横向滚动；设为 `on` / `bounded` / `wordWrapColumn` 则启用折行。
 

@@ -13,6 +13,7 @@ const defaultSettings = {
   typography: { fontFamily: "", fontSize: 14, lineHeight: 0, tabSize: 4, wordWrap: true },
   defaultMode: "live",
   showBlockHandle: true,
+  codeLineNumbers: false,
   layout: { widthMode: "auto", width: 860, align: "center" },
 };
 const withSettings = (patch = {}) => ({
@@ -1359,6 +1360,462 @@ const report = {};
     deadAnchor,
     hoverHeading,
     copyAnchor,
+    errors,
+  };
+  await page.close();
+}
+
+/* ================= 页面 9：代码块细节（语言菜单 / 未识别回退 / 行号） ================= */
+{
+  const { page, errors } = await newPage();
+  const codeDoc = [
+    "# 代码块",
+    "",
+    "```js",
+    "const x = 1;",
+    "console.log(x);",
+    "```",
+    "",
+    "```unknownlang",
+    "plain <tag> text",
+    "```",
+    "",
+    "```",
+    "no language here",
+    "```",
+    "",
+    "```ts linenos",
+    "const a = 1;",
+    "const b = 2;",
+    "```",
+    "",
+    "```python nolinenos",
+    "print(1)",
+    "```",
+    "",
+    "尾部正文",
+  ].join("\n");
+  await page.evaluate(
+    ({ text, settings }) => {
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "code.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      );
+    },
+    { text: codeDoc, settings: defaultSettings },
+  );
+  await page.waitForTimeout(400);
+  // 已知语言（js）的解析器是动态加载的：等首块出现高亮 token 再断言
+  await page.waitForFunction(
+    () => {
+      const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+        l.textContent.includes("const x = 1;"),
+      );
+      return line ? line.querySelectorAll("span").length > 0 : false;
+    },
+    null,
+    { timeout: 6000 },
+  );
+
+  const badgeCenter = (index) =>
+    page.evaluate((index) => {
+      const badge = document.querySelectorAll(".cm-md-lang-badge")[index];
+      if (!badge) return null;
+      const r = badge.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, index);
+
+  const docLine = (number) =>
+    page.evaluate((number) => window.__editor.view.state.doc.line(number).text, number);
+
+  const readBadges = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll(".cm-md-lang-badge")].map((b) => ({
+        text: b.textContent,
+        lang: b.dataset.lang,
+        unknown: b.classList.contains("cm-md-lang-unknown"),
+        title: b.title,
+      })),
+    );
+
+  const initial = await page.evaluate(() => {
+    const codeLine = (text) => [...document.querySelectorAll(".cm-line")].find((l) => l.textContent.includes(text));
+    const numbered = [...document.querySelectorAll(".cm-line.cm-md-code-line")];
+    const firstNumbered = numbered[0];
+    const pseudo = firstNumbered ? getComputedStyle(firstNumbered, "::before") : null;
+    return {
+      badges: [...document.querySelectorAll(".cm-md-lang-badge")].map((b) => ({
+        text: b.textContent,
+        lang: b.dataset.lang,
+        unknown: b.classList.contains("cm-md-lang-unknown"),
+        title: b.title,
+      })),
+      jsSpans: codeLine("const x = 1;")?.querySelectorAll("span").length ?? -1,
+      unknownSpans: codeLine("plain <tag> text")?.querySelectorAll("span").length ?? -1,
+      noLangSpans: codeLine("no language here")?.querySelectorAll("span").length ?? -1,
+      numbered: numbered.map((l) => ({ text: l.textContent, ln: l.dataset.ln })),
+      pseudoContent: pseudo?.content ?? null,
+      pseudoPosition: pseudo?.position ?? null,
+      editorLineCount: window.__editor.view.state.doc.lines,
+      headers: document.querySelectorAll(".cm-md-code-head").length,
+      tails: document.querySelectorAll(".cm-md-code-tail").length,
+      fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+        l.textContent.includes("```"),
+      ),
+      headerHeight: document.querySelector(".cm-md-code-head")?.getBoundingClientRect().height ?? null,
+      toolsInsideHead: [...document.querySelectorAll(".cm-md-code-tools")].every(
+        (t) => !!t.closest(".cm-md-code-head"),
+      ),
+      copyBtnRightGap: (() => {
+        const head = document.querySelector(".cm-md-code-head");
+        const copy = head?.querySelector(".cm-md-copy-btn");
+        if (!head || !copy) return null;
+        return Math.round(head.getBoundingClientRect().right - copy.getBoundingClientRect().right);
+      })(),
+      layering: (() => {
+        const layer = document.querySelector(".cm-selectionLayer");
+        const codeLine = document.querySelector(".cm-md-codeblock");
+        return {
+          selectionLayerZ: layer ? getComputedStyle(layer).zIndex : null,
+          codeBeforeZ: codeLine ? getComputedStyle(codeLine, "::before").zIndex : null,
+          codeBackground: codeLine ? getComputedStyle(codeLine).backgroundColor : null,
+        };
+      })(),
+    };
+  });
+
+  // 1) 点击语言徽章打开菜单：常用语言列表 + 输入框 + 行号开关
+  let box = await badgeCenter(0);
+  await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(200);
+  const menuOpen = await page.evaluate(() => {
+    const menu = document.querySelector(".cm-md-lang-menu");
+    if (!menu) return null;
+    const rect = menu.getBoundingClientRect();
+    const items = [...menu.querySelectorAll(".cm-md-lang-item")];
+    return {
+      visible: !menu.hidden,
+      itemCount: items.length,
+      firstItems: items.slice(0, 4).map((i) => i.textContent),
+      current: menu.querySelector(".cm-md-lang-item.current")?.textContent,
+      hasInput: !!menu.querySelector(".cm-md-lang-input"),
+      lineNumberChecked: menu.querySelector(".cm-md-lang-linenos input")?.checked,
+      insideViewport:
+        rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
+      tailCount: document.querySelectorAll(".cm-md-code-tail").length,
+      fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+        l.textContent.includes("```"),
+      ),
+    };
+  });
+
+  // 2) 从列表里选择语言：只改写 CodeInfo，其余文档不动
+  await page.click('.cm-md-lang-menu .cm-md-lang-item[data-lang="python"]');
+  await page.waitForTimeout(450);
+  const switchLanguage = {
+    fenceLine: await docLine(3),
+    contentAfter: await docLine(4),
+    badgeAfter: (await readBadges())[0],
+    menuClosed: await page.evaluate(() => !document.querySelector(".cm-md-lang-menu")),
+    tsFenceUntouched: await docLine(16),
+    pythonSpans: await page.evaluate(() => {
+      const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+        l.textContent.includes("const x = 1;"),
+      );
+      return line ? line.querySelectorAll("span").length : -1;
+    }),
+  };
+
+  // 3) 自由输入切到 Rust（大小写不敏感 → 规范化为 rust）
+  box = await badgeCenter(1);
+  await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(180);
+  await page.fill(".cm-md-lang-menu .cm-md-lang-input", "Rust");
+  await page.press(".cm-md-lang-menu .cm-md-lang-input", "Enter");
+  await page.waitForTimeout(450);
+  await page.waitForFunction(
+    () => {
+      const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+        l.textContent.includes("plain <tag> text"),
+      );
+      return line ? line.querySelectorAll("span").length > 0 : false;
+    },
+    null,
+    { timeout: 6000 },
+  );
+  const freeInput = {
+    fenceLine: await docLine(8),
+    contentAfter: await docLine(9),
+    badgeAfter: (await readBadges())[1],
+    rustSpans: await page.evaluate(() => {
+      const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+        l.textContent.includes("plain <tag> text"),
+      );
+      return line ? line.querySelectorAll("span").length : -1;
+    }),
+  };
+
+  // 4) 非法输入（含空格）报错且不关菜单、不改文档
+  box = await badgeCenter(2);
+  await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(180);
+  await page.fill(".cm-md-lang-menu .cm-md-lang-input", "bad lang");
+  await page.press(".cm-md-lang-menu .cm-md-lang-input", "Enter");
+  await page.waitForTimeout(150);
+  const invalidInput = await page.evaluate(() => {
+    const error = document.querySelector(".cm-md-lang-error");
+    return {
+      menuStillOpen: !!document.querySelector(".cm-md-lang-menu"),
+      error: error?.textContent ?? null,
+      errorHidden: error?.hidden ?? true,
+      docLine: window.__editor.view.state.doc.line(12).text,
+    };
+  });
+  // 键盘操作：清空输入后两次 ArrowDown 选中 TypeScript，Enter 应用
+  await page.fill(".cm-md-lang-menu .cm-md-lang-input", "");
+  await page.press(".cm-md-lang-menu .cm-md-lang-input", "ArrowDown");
+  await page.press(".cm-md-lang-menu .cm-md-lang-input", "ArrowDown");
+  const keyboardFocused = await page.evaluate(
+    () => document.querySelector(".cm-md-lang-menu .cm-md-lang-item.focused")?.textContent ?? null,
+  );
+  await page.press(".cm-md-lang-menu .cm-md-lang-input", "Enter");
+  await page.waitForTimeout(400);
+  const keyboardPick = {
+    focused: keyboardFocused,
+    fence: await page.evaluate(() => window.__editor.view.state.doc.line(12).text),
+    badgeAfter: (await readBadges())[2],
+  };
+
+  // 5) 选择「纯文本」清除语言：保留 meta；`python nolinenos` → ` ``` nolinenos `
+  box = await badgeCenter(4);
+  await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(180);
+  await page.click('.cm-md-lang-menu .cm-md-lang-item[data-lang=""]');
+  await page.waitForTimeout(350);
+  const clearLanguage = {
+    fenceLine: await docLine(21),
+    contentAfter: await docLine(22),
+    badgeAfter: (await readBadges())[4],
+    pythonBadgeGone: (await readBadges())[4].lang !== "python",
+  };
+
+  // 6) 行号：单块开关写入 / 移除 meta 的 linenos / nolinenos
+  const readNumbered = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll(".cm-line.cm-md-code-line")].map((l) => ({
+        text: l.textContent,
+        ln: l.dataset.ln,
+      })),
+    );
+  box = await badgeCenter(3);
+  await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(180);
+  const lineCheckBefore = await page.evaluate(
+    () => document.querySelector(".cm-md-lang-linenos input")?.checked ?? null,
+  );
+  await page.click(".cm-md-lang-menu .cm-md-lang-linenos");
+  await page.waitForTimeout(350);
+  const toggleOff = {
+    checkedBefore: lineCheckBefore,
+    fence: await page.evaluate(() => window.__editor.view.state.doc.line(16).text),
+    numbered: await readNumbered(),
+    badgeStillTs: (await readBadges()).some((b) => b.lang === "ts"),
+  };
+  box = await badgeCenter(3);
+  await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(180);
+  await page.click(".cm-md-lang-menu .cm-md-lang-linenos");
+  await page.waitForTimeout(350);
+  const toggleOn = {
+    fence: await page.evaluate(() => window.__editor.view.state.doc.line(16).text),
+    numbered: await readNumbered(),
+  };
+
+  // 7) 全局配置热更新：js 块获得行号，nolinenos 块保持关闭
+  await page.evaluate(
+    (settings) => window.postMessage({ type: "settings", settings }, "*"),
+    withSettings({ codeLineNumbers: true }),
+  );
+  await page.waitForTimeout(350);
+  const globalOn = {
+    numbered: await readNumbered(),
+    jsLines: await page.evaluate(() => {
+      const lines = [...document.querySelectorAll(".cm-line")].filter((l) =>
+        ["const x = 1;", "console.log(x);"].includes(l.textContent),
+      );
+      return lines.map((l) => ({ ln: l.dataset.ln ?? null, cls: l.className }));
+    }),
+  };
+  await page.evaluate(
+    (settings) => window.postMessage({ type: "settings", settings }, "*"),
+    withSettings({ codeLineNumbers: false }),
+  );
+  await page.waitForTimeout(350);
+  const globalOff = {
+    numbered: await readNumbered(),
+  };
+
+  // 8) 光标进入代码块露出源码，行号仍保留；移开恢复渲染
+  const codePoint = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("console.log(x);"),
+    );
+    const r = line.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(codePoint.x, codePoint.y);
+  await page.waitForTimeout(350);
+  const editingState = await page.evaluate(() => {
+    const v = window.__editor.view;
+    return {
+      cursorLine: v.state.doc.lineAt(v.state.selection.main.head).number,
+      fenceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+        l.textContent.includes("```"),
+      ),
+      numberedCount: document.querySelectorAll(".cm-line.cm-md-code-line").length,
+      badgeCount: document.querySelectorAll(".cm-md-lang-badge").length,
+      headCount: document.querySelectorAll(".cm-md-code-head").length,
+      toolsInHead: [...document.querySelectorAll(".cm-md-code-tools")].every(
+        (t) => !!t.closest(".cm-md-code-head"),
+      ),
+    };
+  });
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: 0 } });
+  });
+  await page.waitForTimeout(300);
+  const restored = await page.evaluate(() => ({
+    fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("```"),
+    ),
+    tails: document.querySelectorAll(".cm-md-code-tail").length,
+    badgeCount: document.querySelectorAll(".cm-md-lang-badge").length,
+    hasPythonBadge: [...document.querySelectorAll(".cm-md-lang-badge")].some(
+      (b) => b.dataset.lang === "python",
+    ),
+  }));
+
+  // 9) 代码块内 Ctrl+A 只选代码正文；再次按全选整篇文档；正文里 Ctrl+A 仍是全选
+  const setSel = (anchor) =>
+    page.evaluate((a) => {
+      const v = window.__editor.view;
+      v.dispatch({ selection: { anchor: a } });
+      v.focus();
+    }, anchor);
+  const readSel = () =>
+    page.evaluate(() => {
+      const v = window.__editor.view;
+      const s = v.state.selection.main;
+      return {
+        from: s.from,
+        to: s.to,
+        text: v.state.sliceDoc(s.from, s.to),
+        docLen: v.state.doc.length,
+        fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+          l.textContent.includes("```"),
+        ),
+      };
+    });
+  await setSel(await page.evaluate(() => window.__editor.view.state.doc.line(4).from));
+  await page.keyboard.press("Control+a");
+  await page.waitForTimeout(200);
+  const ctrlAInBlock = await readSel();
+  await page.keyboard.press("Control+a");
+  await page.waitForTimeout(150);
+  const ctrlAAgain = await readSel();
+  await setSel(0);
+  await page.keyboard.press("Control+a");
+  await page.waitForTimeout(150);
+  const ctrlAOutside = await readSel();
+
+  // 10) 点击头部空白区域：光标落到首行代码，不进入隐藏围栏
+  await setSel(0);
+  const headerPoint = await page.evaluate(() => {
+    const head = document.querySelector(".cm-md-code-head");
+    const r = head.getBoundingClientRect();
+    return { x: r.left + 60, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(headerPoint.x, headerPoint.y);
+  await page.waitForTimeout(200);
+  const headerClick = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const pos = v.state.selection.main.head;
+    const line = v.state.doc.lineAt(pos);
+    return {
+      line: line.number,
+      lineText: line.text,
+      fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+        l.textContent.includes("```"),
+      ),
+    };
+  });
+
+  // 11) 上下方向键跳过隐藏围栏行；首行 Backspace / 末行 Delete 不破坏代码块
+  await setSel(await page.evaluate(() => window.__editor.view.state.doc.line(4).from));
+  await page.keyboard.press("ArrowUp");
+  await page.waitForTimeout(150);
+  const arrowUp = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const pos = v.state.selection.main.head;
+    const line = v.state.doc.lineAt(pos);
+    return { line: line.number, lineText: line.text };
+  });
+  const lastCodeEnd = await page.evaluate(() => window.__editor.view.state.doc.line(5).to);
+  await setSel(lastCodeEnd);
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(150);
+  const arrowDown = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const pos = v.state.selection.main.head;
+    const line = v.state.doc.lineAt(pos);
+    return { line: line.number, lineText: line.text };
+  });
+  const docBeforeGuards = await page.evaluate(() => window.__editor.view.state.doc.toString());
+  await setSel(lastCodeEnd);
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(120);
+  await setSel(await page.evaluate(() => window.__editor.view.state.doc.line(4).from));
+  await page.keyboard.press("Backspace");
+  await page.waitForTimeout(120);
+  const boundaryGuards = await page.evaluate((before) => {
+    const doc = window.__editor.view.state.doc.toString();
+    return {
+      docUnchanged: doc === before,
+      deleteKeptFence: doc.includes("console.log(x);\n```"),
+      backspaceKeptBlockStart: /```\w*\nconst x = 1;/.test(doc),
+    };
+  }, docBeforeGuards);
+
+  report.codeBlocks = {
+    initial,
+    menuOpen,
+    switchLanguage,
+    freeInput,
+    invalidInput,
+    keyboardPick,
+    clearLanguage,
+    toggleOff,
+    toggleOn,
+    globalOn,
+    globalOff,
+    editingState,
+    restored,
+    ctrlAInBlock,
+    ctrlAAgain,
+    ctrlAOutside,
+    headerClick,
+    arrowUp,
+    arrowDown,
+    boundaryGuards,
     errors,
   };
   await page.close();

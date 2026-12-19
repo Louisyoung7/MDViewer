@@ -18,58 +18,22 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { StateField, type EditorSelection, type EditorState, type Extension, type Range } from "@codemirror/state";
+import { EditorSelection, EditorState, StateField, type Extension, type Range } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { copyTextToClipboard, isSafeLink, openExternalLink, type EditorHost } from "./host";
 import { findInlineMathInLine, MathWidget, mathBlocksOf } from "./math";
 import { headingAnchorsOf, parseAnchorHref, resolveAnchor } from "./anchors";
+import {
+  CodeBlockToolsWidget,
+  codeBlockSettingsOf,
+  codeContentRange,
+  findCodeBlockAt,
+  parseCodeBlock,
+} from "./code-block";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
 const lineDeco = (cls: string) => Decoration.line({ class: cls });
-
-/** 代码块右下角的语言标签 + 复制按钮（Typora 风格），纯视图 widget，不写回文档 */
-class LangBadge extends WidgetType {
-  constructor(
-    readonly lang: string,
-    readonly code: string,
-    readonly host: EditorHost,
-  ) {
-    super();
-  }
-  eq(other: LangBadge) {
-    return other.lang === this.lang && other.code === this.code;
-  }
-  toDOM() {
-    const wrap = document.createElement("span");
-    wrap.className = "cm-md-code-tools";
-    if (this.lang) {
-      const badge = document.createElement("span");
-      badge.className = "cm-md-lang-badge";
-      badge.textContent = this.lang;
-      wrap.appendChild(badge);
-    }
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "cm-md-copy-btn";
-    btn.textContent = "复制";
-    btn.title = "复制代码";
-    btn.setAttribute("aria-label", "复制代码");
-    btn.addEventListener("mousedown", (e) => e.preventDefault());
-    btn.addEventListener("click", async (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const ok = await copyTextToClipboard(this.code, this.host);
-      btn.textContent = ok ? "已复制" : "复制失败";
-      window.setTimeout(() => {
-        if (btn.isConnected) btn.textContent = "复制";
-      }, 1200);
-    });
-    wrap.appendChild(btn);
-    return wrap;
-  }
-  ignoreEvent() { return true; }
-}
 
 /** 标题右侧的锚点按钮：悬停标题时显示，点击复制 `#slug` 到剪贴板 */
 class HeadingAnchorWidget extends WidgetType {
@@ -432,6 +396,13 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
     if (!set) lineClasses.set(lineNo, (set = new Set()));
     set.add(cls);
   };
+  // 行属性（如代码块行号 data-ln）：与 class 分开收集，最后统一落成 line decoration
+  const lineAttrs = new Map<number, Record<string, string>>();
+  const addLineAttr = (lineNo: number, key: string, value: string) => {
+    let attrs = lineAttrs.get(lineNo);
+    if (!attrs) lineAttrs.set(lineNo, (attrs = {}));
+    attrs[key] = value;
+  };
 
   const tree = syntaxTree(state);
   const mathBlocks = mathBlocksOf(state);
@@ -556,58 +527,54 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
           return;
         }
 
-        // ---- 围栏代码块：整块统一处理 ----
+        // ---- 围栏代码块：交给 code-block.ts 的块模型统一处理（语言 / meta / 行号） ----
+        // 围栏与 info 全程隐藏（不随光标/选区露出）；起始围栏行改造成代码块头部，
+        // 语言徽章与复制按钮放在头部右侧，结束围栏行折叠为零高度。
         if (name === "FencedCode") {
-          const block = ref.node;
-          const firstLn = doc.lineAt(nFrom).number;
-          const lastLn = doc.lineAt(Math.max(nFrom, nTo - 1)).number;
-          // 光标是否落在代码块任意一行：是则露出围栏源码
-          let blockActive = false;
-          for (let n = firstLn; n <= lastLn; n++) {
-            if (activeLines.has(n)) { blockActive = true; break; }
+          const blockNode = ref.node;
+          const block = parseCodeBlock(state, blockNode);
+          const firstLn = block.firstLine;
+          const showLineNumbers = block.lineNumbers ?? codeBlockSettingsOf(state).lineNumbers;
+
+          addLineClass(firstLn, "cm-md-code-head");
+          // 起始围栏行（头部）右侧放语言徽章 + 复制按钮
+          out.push(
+            Decoration.widget({
+              widget: new CodeBlockToolsWidget({ block, showLineNumbers, host }),
+              side: 1,
+            }).range(doc.line(firstLn).to),
+          );
+
+          // 隐藏两个围栏标记和语言标记
+          for (let ch = blockNode.firstChild; ch; ch = ch.nextSibling) {
+            if (ch.name === "CodeMark" || ch.name === "CodeInfo") {
+              out.push(hide.range(ch.from, ch.to));
+            }
           }
 
-          // 收集子节点：CodeMark(开)、CodeInfo(语言)、CodeText、CodeMark(闭)
-          let lang = "";
-          let code = "";
-          for (let ch = block.firstChild; ch; ch = ch.nextSibling) {
-            if (ch.name === "CodeInfo") lang = state.sliceDoc(ch.from, ch.to).trim();
-            else if (ch.name === "CodeText") code = state.sliceDoc(ch.from, ch.to);
+          // 代码正文行：底色 + 可选行号（编辑态也保留，行号用 data-ln + CSS ::before 渲染）
+          let lastCodeLn = -1;
+          for (let ch = blockNode.firstChild; ch; ch = ch.nextSibling) {
+            if (ch.name !== "CodeText") continue;
+            const cFirst = doc.lineAt(ch.from).number;
+            const cLast = doc.lineAt(Math.max(ch.from, ch.to - 1)).number;
+            for (let n = cFirst; n <= cLast; n++) {
+              addLineClass(n, "cm-md-codeblock");
+              if (showLineNumbers) {
+                addLineClass(n, "cm-md-code-line");
+                addLineAttr(n, "data-ln", String(n - cFirst + 1));
+              }
+              lastCodeLn = n;
+            }
           }
+          if (lastCodeLn > 0) addLineClass(lastCodeLn, "cm-md-code-last");
+          else addLineClass(firstLn, "cm-md-code-only");
 
-          if (!blockActive) {
-            // 隐藏两个围栏标记和语言标记；代码内容区加底色
-            for (let ch = block.firstChild; ch; ch = ch.nextSibling) {
-              if (ch.name === "CodeMark" || ch.name === "CodeInfo") {
-                out.push(hide.range(ch.from, ch.to));
-              } else if (ch.name === "CodeText") {
-                const cFirst = doc.lineAt(ch.from).number;
-                const cLast = doc.lineAt(Math.max(ch.from, ch.to - 1)).number;
-                for (let n = cFirst; n <= cLast; n++) addLineClass(n, "cm-md-codeblock");
-              }
-            }
-            // 折叠开始围栏行（```lang），结束围栏行保留用于放语言标签
-            addLineClass(firstLn, "cm-md-fence-line");
-            const endFence = doc.line(lastLn);
-            if (lang || code.trim()) {
-              out.push(
-                Decoration.widget({
-                  widget: new LangBadge(lang, code.replace(/\n$/, ""), host),
-                  side: 1,
-                }).range(endFence.from),
-              );
-            }
-          } else {
-            // 光标在块内：显示源码，但仍给代码内容加底色
-            for (let ch = block.firstChild; ch; ch = ch.nextSibling) {
-              if (ch.name === "CodeText") {
-                const cFirst = doc.lineAt(ch.from).number;
-                const cLast = doc.lineAt(Math.max(ch.from, ch.to - 1)).number;
-                for (let n = cFirst; n <= cLast; n++) addLineClass(n, "cm-md-codeblock");
-              }
-            }
+          // 结束围栏行折叠为零高度，避免代码块底部多出一个空行
+          if (block.closeFenceLine !== null && block.closeFenceLine !== firstLn) {
+            addLineClass(block.closeFenceLine, "cm-md-code-tail");
           }
-          return;
+          return false;
         }
         // 行内 code 的反引号（围栏的已由上面处理）
         if (name === "CodeMark") {
@@ -714,6 +681,10 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
       out.push(lineDeco(cls).range(doc.line(lineNo).from));
     }
   }
+  // 落地行属性（代码块行号 data-ln）
+  for (const [lineNo, attributes] of lineAttrs) {
+    out.push(Decoration.line({ attributes }).range(doc.line(lineNo).from));
+  }
 
   return Decoration.set(out, true);
 }
@@ -735,6 +706,45 @@ function emptyCursorKey(state: EditorState): string | null {
   return `${line}|${parts.join(",")}${state.doc.lineAt(head).text.includes("$") ? `|h${head}` : ""}`;
 }
 
+/**
+ * 把落在隐藏围栏行上的选区端点弹回可见正文：
+ * - 起始围栏行（代码块头部）：跳到代码块前一行行尾；代码块在文档开头时落到首行代码
+ * - 结束围栏行（零高度折叠）：跳到代码块后一行行首；在文档末尾时落到末行代码
+ * 只在非文档变更的选区事务里生效，避免干扰正常输入。
+ */
+function clampFenceSelection(state: EditorState, sel: EditorSelection): EditorSelection | null {
+  const doc = state.doc;
+  let changed = false;
+  const clampPos = (pos: number): number => {
+    const line = doc.lineAt(pos);
+    const lineNo = line.number;
+    let block = findCodeBlockAt(state, pos)?.block ?? null;
+    // 行首正好落在语法树边界（例如文档以代码块开头，pos = 0）时 resolveInner(-1) 可能拿不到
+    // FencedCode，往行内探一个字符再判断这一行是不是围栏行
+    if ((!block || (lineNo !== block.firstLine && lineNo !== block.closeFenceLine)) && line.length > 0) {
+      const near = findCodeBlockAt(state, line.from + 1)?.block ?? null;
+      if (near && (near.firstLine === lineNo || near.closeFenceLine === lineNo)) block = near;
+    }
+    if (!block) return pos;
+    if (lineNo === block.firstLine) {
+      changed = true;
+      if (block.from > 0) return block.from - 1;
+      return block.hasCode ? codeContentRange(block).from : block.to;
+    }
+    if (block.closeFenceLine !== null && lineNo === block.closeFenceLine) {
+      changed = true;
+      if (block.closeFenceLine < doc.lines) return doc.line(block.closeFenceLine + 1).from;
+      return block.hasCode ? codeContentRange(block).to : block.from;
+    }
+    return pos;
+  };
+  const ranges = sel.ranges.map((r) =>
+    EditorSelection.range(clampPos(r.from), clampPos(r.to)),
+  );
+  if (!changed) return null;
+  return EditorSelection.create(ranges, sel.mainIndex);
+}
+
 export function createLivePreview(host: EditorHost): Extension {
   const plugin = ViewPlugin.fromClass(
     class {
@@ -747,7 +757,10 @@ export function createLivePreview(host: EditorHost): Extension {
       }
 
       update(update: ViewUpdate) {
-        if (update.docChanged || update.viewportChanged) {
+        const lineNumbersChanged =
+          codeBlockSettingsOf(update.startState).lineNumbers !==
+          codeBlockSettingsOf(update.state).lineNumbers;
+        if (update.docChanged || update.viewportChanged || lineNumbersChanged) {
           this.decorations = buildDecorations(update.view, host);
           this.cursorKey = emptyCursorKey(update.state);
           return;
@@ -795,7 +808,52 @@ export function createLivePreview(host: EditorHost): Extension {
     },
   });
 
-  return [plugin, linkClickHandler];
+  // 点击代码块头部（不含语言徽章 / 复制按钮）：光标落到首行代码，不进入隐藏的围栏行
+  const codeHeaderClickHandler = EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (event.button !== 0) return false;
+      const target = event.target as HTMLElement | null;
+      if (!target || target.closest(".cm-md-code-tools")) return false;
+      const head = target.closest(".cm-md-code-head");
+      if (!head) return false;
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (pos == null) return false;
+      const found = findCodeBlockAt(view.state, pos);
+      if (!found) return false;
+      const { block } = found;
+      event.preventDefault();
+      if (block.hasCode) {
+        view.dispatch({ selection: { anchor: codeContentRange(block).from } });
+      } else {
+        // 空代码块：点击头部时补一行空行，让光标落在可见代码行内
+        const openLine = view.state.doc.line(block.firstLine);
+        const end = Math.min(openLine.to, view.state.doc.length);
+        if (view.state.sliceDoc(end, end + 1) === "\n") {
+          view.dispatch({
+            changes: { from: end, insert: "\n" },
+            selection: { anchor: end + 1 },
+            userEvent: "input",
+          });
+        }
+      }
+      view.focus();
+      return true;
+    },
+  });
+
+  // 键盘 / 拖动选区把光标送进隐藏围栏行时自动弹回
+  const fenceNavGuard = EditorState.transactionFilter.of((tr) => {
+    if (tr.docChanged || !tr.selection) return tr;
+    const fixed = clampFenceSelection(tr.startState, tr.selection);
+    if (!fixed) return tr;
+    return {
+      selection: fixed,
+      scrollIntoView: tr.scrollIntoView,
+      effects: tr.effects,
+    };
+  });
+
+  return [plugin, linkClickHandler, codeHeaderClickHandler, fenceNavGuard];
 }
 
 /**

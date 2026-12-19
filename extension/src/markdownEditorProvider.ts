@@ -88,6 +88,7 @@ export function readEditorSettings(document: vscode.TextDocument): EditorSetting
   const widthMode = mdConfig.get<string>("defaultWidthMode", "auto");
   const align = mdConfig.get<string>("editorAlign", "center");
   const widthRaw = mdConfig.get<number>("editorWidth", 860);
+  const codeLineNumbers = mdConfig.get<boolean>("codeLineNumbers", false);
 
   return {
     typography: {
@@ -103,6 +104,7 @@ export function readEditorSettings(document: vscode.TextDocument): EditorSetting
     },
     defaultMode: (defaultMode === "source" ? "source" : "live") satisfies EditorViewMode,
     showBlockHandle: mdConfig.get<boolean>("showBlockHandle", true),
+    codeLineNumbers: codeLineNumbers === true,
     layout: {
       widthMode: (widthMode === "fixed" ? "fixed" : "auto") satisfies EditorWidthMode,
       width: Math.min(2000, Math.max(360, Math.round(Number.isFinite(widthRaw) ? widthRaw : 860))),

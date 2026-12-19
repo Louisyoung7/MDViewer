@@ -33,7 +33,8 @@ code --install-extension extension/mdviewer-0.1.0.vsix
 ```
 src/                 编辑器 webview 前端（Vite + TypeScript，框架无关）
   editor.ts          CodeMirror 状态、排版（字体/折行/Tab）Compartment、Live/Source 切换
-  live-preview.ts    Live Preview ViewPlugin、表格 StateField、图片/代码块/任务列表 widget
+  live-preview.ts    Live Preview ViewPlugin、表格 StateField、图片/任务列表 widget
+  code-block.ts      代码块模型：语言注册表、语言徽章与选择菜单、行号配置
   math.ts            KaTeX 公式：行内 `$...$` 扫描、块级 `$$...$$` StateField、失败回退
   anchors.ts         标题锚点：GitHub 风格 slug（中文/重复去重）、`#anchor` 解析
   lazy-render.ts     重型渲染基础设施（懒加载 / 缓存 / 过期丢弃 / 失败回退）

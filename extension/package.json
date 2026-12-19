@@ -122,6 +122,11 @@
           "type": "string",
           "default": "assets",
           "description": "粘贴 / 拖入图片的保存目录（相对于当前 Markdown 文件所在目录），默认保存到同级 assets/ 目录；留空表示与 Markdown 同目录，也支持多级目录如 assets/images"
+        },
+        "mdviewer.codeLineNumbers": {
+          "type": "boolean",
+          "default": false,
+          "description": "代码块是否默认显示行号；单个代码块可在围栏语言后写 linenos / nolinenos 覆盖，也可通过代码块右下角语言标签菜单切换"
         }
       }
     }

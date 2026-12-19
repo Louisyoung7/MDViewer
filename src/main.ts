@@ -163,6 +163,7 @@ function exportCurrent() {
 function applyHostSettings(settings: EditorSettings, initial: boolean) {
   hostSettings = settings;
   editor.setTypography(settings.typography);
+  editor.setCodeBlockSettings({ lineNumbers: settings.codeLineNumbers === true });
   showBlockHandle = settings.showBlockHandle;
   if (!showBlockHandle) handle.hidden = true;
   if (initial && !hasPersistedEditorLayout) {

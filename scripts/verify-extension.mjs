@@ -141,6 +141,7 @@ const state = {
     "mdviewer.defaultWidthMode": "fixed",
     "mdviewer.editorWidth": 720,
     "mdviewer.editorAlign": "right",
+    "mdviewer.codeLineNumbers": true,
   },
 };
 
@@ -656,11 +657,13 @@ state.settings["mdviewer.defaultMode"] = "live";
 state.settings["mdviewer.defaultWidthMode"] = "auto";
 state.settings["mdviewer.editorWidth"] = 900;
 state.settings["mdviewer.editorAlign"] = "center";
+state.settings["mdviewer.codeLineNumbers"] = false;
 fireConfigChange("mdviewer.defaultMode");
 await tick();
 const settingsAfterViewer = webview.posted.filter((m) => m.type === "settings").at(-1)?.settings;
 report.settingsHotUpdate.viewer = {
   defaultMode: settingsAfterViewer?.defaultMode,
+  codeLineNumbers: settingsAfterViewer?.codeLineNumbers,
   layout: settingsAfterViewer?.layout,
 };
 // 无关配置变更不应发 settings

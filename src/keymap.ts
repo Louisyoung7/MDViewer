@@ -4,6 +4,7 @@ import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { deleteMarkupBackward } from "@codemirror/lang-markdown";
 import { insertLink, toggleInline } from "./format";
+import { codeContentRange, findCodeBlockAt } from "./code-block";
 
 /** 光标是否在围栏代码块内（MUST 返回当前节点） */
 function inCodeBlock(state: EditorState, pos: number): boolean {
@@ -140,9 +141,103 @@ function shiftListLines(view: EditorView, dir: 1 | -1): boolean {
 export const indentListMore = (view: EditorView) => shiftListLines(view, 1);
 export const indentListLess = (view: EditorView) => shiftListLines(view, -1);
 
+/** 探测某一行是否是围栏起始行：返回该代码块模型（位置落在行内第一个字符附近） */
+function codeBlockStartingAtLine(state: EditorState, lineNo: number) {
+  if (lineNo < 1 || lineNo > state.doc.lines) return null;
+  const line = state.doc.line(lineNo);
+  if (line.length === 0) return null;
+  const probe = Math.min(line.to, line.from + 1);
+  const found = findCodeBlockAt(state, Math.max(line.from, probe));
+  return found && found.block.firstLine === lineNo ? found.block : null;
+}
+
+/** 探测某一行是否是围栏结束行 */
+function codeBlockEndingAtLine(state: EditorState, lineNo: number) {
+  if (lineNo < 1 || lineNo > state.doc.lines) return null;
+  const line = state.doc.line(lineNo);
+  if (line.length === 0) return null;
+  const probe = Math.min(line.to, line.from + 1);
+  const found = findCodeBlockAt(state, Math.max(line.from, probe));
+  return found && found.block.closeFenceLine === lineNo ? found.block : null;
+}
+
+/**
+ * 围栏永远隐藏后，Backspace 不能在代码块边界把正文与隐藏围栏并成一行：
+ * - 首行代码行首（会并入起始围栏）
+ * - 结束围栏下一行行首（会把结束围栏并入下一段）
+ */
+function guardCodeBackspace(view: EditorView): boolean {
+  const { state } = view;
+  const sel = state.selection;
+  if (sel.ranges.length !== 1 || !sel.main.empty) return false;
+  const pos = sel.main.head;
+  const line = state.doc.lineAt(pos);
+  if (pos !== line.from) return false;
+  // 首行代码行首
+  const probe = Math.min(state.doc.length, pos + 1);
+  const found = findCodeBlockAt(state, probe);
+  if (found?.block.hasCode && codeContentRange(found.block).from === pos) return true;
+  // 上一行是结束围栏
+  if (line.number > 1 && codeBlockEndingAtLine(state, line.number - 1)) return true;
+  return false;
+}
+
+/**
+ * Delete 不能在代码块边界把隐藏围栏并进正文：
+ * - 末行代码行尾（会并入结束围栏）
+ * - 下一行是起始围栏（会把起始围栏并入上一段）
+ */
+function guardCodeDelete(view: EditorView): boolean {
+  const { state } = view;
+  const sel = state.selection;
+  if (sel.ranges.length !== 1 || !sel.main.empty) return false;
+  const pos = sel.main.head;
+  const line = state.doc.lineAt(pos);
+  if (pos !== line.to) return false;
+  // 末行代码行尾
+  const before = Math.max(0, pos - 1);
+  const found = findCodeBlockAt(state, before);
+  if (found?.block.hasCode && codeContentRange(found.block).to === pos) return true;
+  // 下一行是起始围栏
+  if (line.number < state.doc.lines && codeBlockStartingAtLine(state, line.number + 1)) return true;
+  return false;
+}
+
+function codeAwareBackspace(view: EditorView): boolean {
+  if (guardCodeBackspace(view)) return true;
+  return deleteMarkupBackward(view);
+}
+
+/**
+ * Ctrl/Cmd+A：光标或选区在围栏代码块内时，只选中当前代码块正文（不含隐藏围栏）；
+ * 已经完整选中该代码块时再按一次交给默认全选，作为全选整篇文档的出口。
+ */
+export function selectCodeBlockOrAll(view: EditorView): boolean {
+  const { state } = view;
+  const sel = state.selection;
+  if (sel.ranges.length !== 1) return false;
+  const r = sel.main;
+  const fromBlock = findCodeBlockAt(state, r.from);
+  const headBlock = findCodeBlockAt(state, r.head);
+  const found = headBlock ?? fromBlock;
+  if (!found) return false;
+  // 非空选区必须完整落在同一个代码块内；跨块选区（如全选整篇）交给默认行为
+  if (!r.empty) {
+    if (!fromBlock || !headBlock) return false;
+    if (fromBlock.block.from !== headBlock.block.from) return false;
+  }
+  const range = codeContentRange(found.block);
+  if (range.to <= range.from) return false;
+  if (!r.empty && r.from === range.from && r.to === range.to) return false;
+  view.dispatch({ selection: { anchor: range.from, head: range.to } });
+  return true;
+}
+
 /** 格式快捷键：只在编辑器有焦点时由 keymap 调用 */
 export const markdownKeymap: readonly KeyBinding[] = [
-  { key: "Backspace", run: deleteMarkupBackward },
+  { key: "Mod-a", run: selectCodeBlockOrAll },
+  { key: "Backspace", run: codeAwareBackspace },
+  { key: "Delete", run: guardCodeDelete },
   { key: "Enter", run: continueMarkdownBlock },
   { key: "Tab", run: indentListMore },
   { key: "Shift-Tab", run: indentListLess },

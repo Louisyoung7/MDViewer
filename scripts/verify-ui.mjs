@@ -614,6 +614,89 @@ await page.waitForTimeout(200);
   report.standaloneAnchors = { standaloneAnchorJump, errors };
 }
 
+/* ================= 新增：独立 Web 代码块（语言菜单 / 行号示例） ================= */
+{
+  await page.click("#btn-reset");
+  await page.waitForTimeout(350);
+  const sampleBlocks = await page.evaluate(() => ({
+    badges: [...document.querySelectorAll(".cm-md-lang-badge")].map((b) => ({
+      text: b.textContent,
+      lang: b.dataset.lang,
+    })),
+    numbered: [...document.querySelectorAll(".cm-line.cm-md-code-line")].map((l) => ({
+      text: l.textContent,
+      ln: l.dataset.ln,
+    })),
+    headers: document.querySelectorAll(".cm-md-code-head").length,
+    tails: document.querySelectorAll(".cm-md-code-tail").length,
+    fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("```"),
+    ),
+    headerHeight: document.querySelector(".cm-md-code-head")?.getBoundingClientRect().height ?? null,
+    toolsInHead: [...document.querySelectorAll(".cm-md-code-tools")].every(
+      (t) => !!t.closest(".cm-md-code-head"),
+    ),
+    layering: (() => {
+      const layer = document.querySelector(".cm-selectionLayer");
+      const codeLine = document.querySelector(".cm-md-codeblock");
+      return {
+        selectionLayerZ: layer ? getComputedStyle(layer).zIndex : null,
+        codeBeforeZ: codeLine ? getComputedStyle(codeLine, "::before").zIndex : null,
+        codeBackground: codeLine ? getComputedStyle(codeLine).backgroundColor : null,
+      };
+    })(),
+  }));
+
+  // 点击第一个语言徽章打开菜单（先滚动到代码块区域，否则徽章在视口外点不到）
+  await page.evaluate(() => {
+    document.querySelector(".cm-md-lang-badge")?.scrollIntoView({ block: "center" });
+  });
+  await page.waitForTimeout(300);
+  const badgeBox = await page.evaluate(() => {
+    const badge = document.querySelector(".cm-md-lang-badge");
+    if (!badge) return null;
+    const r = badge.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  if (badgeBox) await page.mouse.click(badgeBox.x, badgeBox.y);
+  await page.waitForTimeout(200);
+  const menu = await page.evaluate(() => {
+    const el = document.querySelector(".cm-md-lang-menu");
+    if (!el) return null;
+    const items = [...el.querySelectorAll(".cm-md-lang-item")];
+    return {
+      visible: !el.hidden,
+      itemCount: items.length,
+      current: el.querySelector(".cm-md-lang-item.current")?.textContent,
+      hasInput: !!el.querySelector(".cm-md-lang-input"),
+    };
+  });
+
+  // 自由输入切换语言：只改围栏 info，且高亮跟随新语言
+  if (menu) {
+    await page.fill(".cm-md-lang-menu .cm-md-lang-input", "Rust");
+    await page.press(".cm-md-lang-menu .cm-md-lang-input", "Enter");
+  }
+  await page.waitForTimeout(500);
+  const switched = await page.evaluate(() => {
+    const doc = window.__editor.view.state.doc.toString();
+    const fence = doc.split("\n").find((l) => l.startsWith("```rust")) ?? null;
+    const codeLine = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("function greet"),
+    );
+    return {
+      fence,
+      badge: document.querySelector(".cm-md-lang-badge")?.textContent ?? null,
+      badgeLang: document.querySelector(".cm-md-lang-badge")?.dataset.lang ?? null,
+      menuClosed: !document.querySelector(".cm-md-lang-menu"),
+      highlightSpans: codeLine ? codeLine.querySelectorAll("span").length : -1,
+    };
+  });
+  report.standaloneCodeBlocks = { sampleBlocks, menu, switched, errors };
+  await page.click("#btn-reset");
+  await page.waitForTimeout(250);
+}
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");

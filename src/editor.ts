@@ -22,13 +22,18 @@ import {
 } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { languages } from "@codemirror/language-data";
 import { GFM, Subscript, Superscript } from "@lezer/markdown";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 
 import { createLivePreview, tableField } from "./live-preview";
 import { mathField } from "./math";
+import {
+  codeBlockSettingsField,
+  resolveCodeLanguage,
+  setCodeBlockSettings as setCodeBlockSettingsEffect,
+  type CodeBlockSettings,
+} from "./code-block";
 import { markdownKeymap } from "./keymap";
 import type { EditorHost } from "./host";
 import type { EditorTypography } from "./protocol";
@@ -83,15 +88,19 @@ export function createEditor(opts: CreateEditorOptions) {
       indentOnInput(),
       bracketMatching(),
 
-      // Markdown 解析：GFM + 上下标，代码块按语言动态加载高亮
+      // Markdown 解析：GFM + 上下标，代码块按语言动态加载高亮；
+      // 语言解析走精确匹配（未知语言 / text 等纯文本返回 null，不高亮也不报错）
       markdown({
         base: markdownLanguage,
         extensions: [GFM, Subscript, Superscript],
-        codeLanguages: languages,
+        codeLanguages: resolveCodeLanguage,
         // 续行/退格/快捷键统一由 src/keymap.ts 接管，避免内置高优先级键位抢先
         addKeymap: false,
       }),
       syntaxHighlighting(codeHighlight),
+
+      // 代码块全局配置（行号开关）：独立于 Live Preview 放置，切换源码/预览模式不丢
+      codeBlockSettingsField,
 
       // Live Preview（可切换）
       previewCompartment.of(liveExtensions),
@@ -162,5 +171,16 @@ export function createEditor(opts: CreateEditorOptions) {
     });
   }
 
-  return { view, setMode, setTypography, get mode() { return mode; } };
+  /** 更新代码块配置（如全局行号开关），通过 StateField 热更新并触发重新装饰 */
+  function setCodeBlockSettings(patch: Partial<CodeBlockSettings>) {
+    view.dispatch({ effects: setCodeBlockSettingsEffect.of(patch) });
+  }
+
+  return {
+    view,
+    setMode,
+    setTypography,
+    setCodeBlockSettings,
+    get mode() { return mode; },
+  };
 }
