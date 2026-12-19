@@ -14,6 +14,7 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { StateField, type EditorState, type Range } from "@codemirror/state";
+import { createPreviewButton, svgIntrinsicSize } from "./preview-window";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -283,7 +284,29 @@ export class SvgWidget extends WidgetType {
     wrap.className =
       this.kind === "block" ? "cm-md-svg cm-md-svg-block" : "cm-md-svg cm-md-svg-inline";
     renderSvgInto(wrap, this.source, this.kind === "inline");
-    return wrap;
+    if (this.kind !== "block") return wrap;
+    // 块级图形外层再包一层：wrap 是 Shadow DOM 宿主，其 light DOM 子节点不会被渲染，
+    // 所以「放大」按钮挂在宿主外层（右上角悬浮）。失败/危险内容回退时不显示按钮。
+    const outer = document.createElement("div");
+    outer.className = "cm-md-svg-outer";
+    outer.appendChild(wrap);
+    if (wrap.dataset.svgRendered === "true") {
+      outer.appendChild(
+        createPreviewButton(() => {
+          const svg = wrap.shadowRoot?.querySelector("svg");
+          if (!svg) return null;
+          const size = svgIntrinsicSize(svg);
+          return {
+            kind: "svg",
+            title: "SVG 预览",
+            graphic: svg.cloneNode(true) as SVGSVGElement,
+            width: size.width,
+            height: size.height,
+          };
+        }),
+      );
+    }
+    return outer;
   }
   /** 允许点击图形后把光标放进该块，露出可编辑源码（图形继续保留在源码下方） */
   ignoreEvent() {

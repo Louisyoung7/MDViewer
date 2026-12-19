@@ -1044,6 +1044,123 @@ await page.waitForTimeout(200);
   await page.waitForTimeout(200);
 }
 
+/* ================= 新增：独立 Web 图形放大预览窗口 ================= */
+{
+  await page.setViewportSize({ width: 1360, height: 1100 });
+  await page.click("#btn-reset");
+  await page.waitForTimeout(250);
+  const previewDoc = [
+    "# 预览窗口测试",
+    "",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120" viewBox="0 0 300 120"><rect x="10" y="10" width="280" height="100" fill="#4f8cff"/><text x="150" y="65" text-anchor="middle" fill="#ffffff" font-size="20">SVG 预览</text></svg>',
+    "",
+    "![SVG 引用](md-demo.svg)",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A[预览窗口] --> B[放大查看]",
+    "```",
+    "",
+    "尾部正文",
+  ].join("\n");
+  await page.evaluate((text) => {
+    const v = window.__editor.view;
+    v.dispatch({
+      changes: { from: 0, to: v.state.doc.length, insert: text },
+      selection: { anchor: 0 },
+    });
+  }, previewDoc);
+  await page.waitForFunction(
+    () => {
+      const m = document.querySelector(".cm-md-mermaid-block");
+      return (
+        !!document.querySelector(".cm-md-svg-rendered") &&
+        m?.dataset.mermaidState === "rendered" &&
+        document.querySelectorAll(".cm-md-image-wrap > .cm-md-preview-btn").length > 0
+      );
+    },
+    null,
+    { timeout: 15000 },
+  );
+  await page.waitForTimeout(300);
+  const readPreview = () =>
+    page.evaluate(() => {
+      const root = document.querySelector(".md-preview-backdrop[data-preview-root]");
+      if (!root) return null;
+      const sr = root.querySelector(".md-preview-graphic")?.shadowRoot;
+      return {
+        kind: root.dataset.previewKind ?? null,
+        zoom: root.querySelector(".md-preview-zoom")?.textContent ?? "",
+        transform: root.querySelector(".md-preview-stage")?.style.transform ?? "",
+        hasSvg: !!sr?.querySelector("svg"),
+        hasImg: !!sr?.querySelector("img"),
+        title: root.querySelector(".md-preview-title")?.textContent ?? "",
+      };
+    });
+
+  const mermaidBlock = page.locator(".cm-md-mermaid-block").first();
+  await mermaidBlock.hover();
+  await page.waitForTimeout(150);
+  await mermaidBlock.locator(":scope > .cm-md-preview-btn").click();
+  await page.waitForTimeout(250);
+  const mermaidOpen = await readPreview();
+  await page.click('[data-preview-action="zoom-in"]');
+  await page.waitForTimeout(120);
+  const mermaidZoom = await readPreview();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+
+  const svgOuter = page.locator(".cm-md-svg-outer").first();
+  await svgOuter.scrollIntoViewIfNeeded();
+  await svgOuter.hover();
+  await page.waitForTimeout(150);
+  await svgOuter.locator(":scope > .cm-md-preview-btn").click();
+  await page.waitForTimeout(250);
+  const svgOpen = await readPreview();
+  await page.click('[data-preview-action="actual"]');
+  await page.waitForTimeout(120);
+  const svgActual = await readPreview();
+  await page.click('[data-preview-action="fit"]');
+  await page.waitForTimeout(120);
+  const svgFit = await readPreview();
+  await page.click('[data-preview-action="close"]');
+  await page.waitForTimeout(150);
+
+  const imageWrap = page.locator(".cm-md-image-wrap", { has: page.locator('img[src*=".svg"]') }).first();
+  await imageWrap.scrollIntoViewIfNeeded();
+  await imageWrap.hover();
+  await page.waitForTimeout(150);
+  await imageWrap.locator(":scope > .cm-md-preview-btn").click();
+  await page.waitForTimeout(300);
+  const imageOpen = await readPreview();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  const closed = await page.evaluate(() => !document.querySelector(".md-preview-backdrop"));
+
+  report.standalonePreview = {
+    mermaidOpen,
+    mermaidZoom,
+    svgOpen,
+    svgActual,
+    svgFit,
+    imageOpen,
+    closed,
+    errors,
+    checks: {
+      mermaidOpened: mermaidOpen?.kind === "mermaid" && mermaidOpen?.hasSvg === true,
+      mermaidZoomed: Number.parseFloat(mermaidZoom?.zoom ?? "0") > Number.parseFloat(mermaidOpen?.zoom ?? "0"),
+      svgOpened: svgOpen?.kind === "svg" && svgOpen?.hasSvg === true,
+      svgActual100: svgActual?.zoom === "100%",
+      svgFitRestored: svgFit?.zoom === svgOpen?.zoom,
+      imageOpened: imageOpen?.kind === "image" && imageOpen?.hasImg === true,
+      closed,
+    },
+  };
+  await page.click("#btn-reset");
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.waitForTimeout(200);
+}
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");

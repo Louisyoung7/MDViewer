@@ -26,6 +26,7 @@ import {
   type Range,
 } from "@codemirror/state";
 import { parseCodeBlock } from "./code-block";
+import { createPreviewButton, svgIntrinsicSize } from "./preview-window";
 import { nextSvgPrefix, rewriteSvgIds, sanitizeSvg } from "./svg";
 
 /* ---------------- 主题读取 ---------------- */
@@ -490,7 +491,31 @@ class MermaidWidget extends WidgetType {
     codePre.appendChild(codeEl);
     fallback.append(head, msg, codePre);
 
-    wrap.append(viewport, status, fallback);
+    // 右上角「放大」按钮：点击打开独立预览窗口（加载中 / 错误回退时由 CSS 隐藏）
+    wrap.append(
+      viewport,
+      status,
+      fallback,
+      createPreviewButton(() => {
+        if (wrap.dataset.mermaidState !== "rendered") return null;
+        const svg = canvas.shadowRoot?.querySelector("svg");
+        if (!svg) return null;
+        const size = svgIntrinsicSize(svg);
+        const firstLine =
+          this.code
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .find(Boolean) ?? "";
+        return {
+          kind: "mermaid",
+          title: "Mermaid 预览",
+          subtitle: firstLine ? firstLine.slice(0, 60) : undefined,
+          graphic: svg.cloneNode(true) as SVGSVGElement,
+          width: size.width,
+          height: size.height,
+        };
+      }),
+    );
 
     let disposed = false;
     let generation = 0;
@@ -801,6 +826,8 @@ export const mermaidClickHandler = EditorView.domEventHandlers({
   mousedown(event, view) {
     if (event.button !== 0) return false;
     const target = event.target as HTMLElement | null;
+    // 放大预览按钮点击不切换编辑态
+    if (target?.closest?.(".cm-md-preview-btn")) return false;
     const widgetEl = target?.closest?.(".cm-md-mermaid-block") as HTMLElement | null;
     if (!widgetEl) return false;
     let pos: number | null = null;

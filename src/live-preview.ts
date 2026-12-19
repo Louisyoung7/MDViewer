@@ -32,6 +32,7 @@ import {
   parseCodeBlock,
 } from "./code-block";
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
+import { createPreviewButton } from "./preview-window";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
@@ -180,11 +181,31 @@ class ImageWidget extends WidgetType {
     fallback.className = "cm-md-image-fallback";
     fallback.hidden = true;
     fallback.textContent = `[图片加载失败：${this.alt || this.src}]`;
+    const previewBtn = isSvgImageSource(this.src)
+      ? createPreviewButton(() => {
+          const rect = img.getBoundingClientRect();
+          const width = img.naturalWidth || Math.round(rect.width) || 600;
+          const height = img.naturalHeight || Math.round(rect.height) || 400;
+          const clone = document.createElement("img");
+          clone.src = this.src;
+          clone.alt = this.alt;
+          return {
+            kind: "image",
+            title: "SVG 图片预览",
+            subtitle: this.alt || undefined,
+            graphic: clone,
+            width,
+            height,
+          };
+        })
+      : null;
     img.addEventListener("error", () => {
       img.hidden = true;
       fallback.hidden = false;
+      if (previewBtn) previewBtn.hidden = true;
     });
     wrap.append(img, fallback);
+    if (previewBtn) wrap.appendChild(previewBtn);
     return wrap;
   }
   /** 允许点击图片后把光标放进源码（露出 Markdown 语法） */

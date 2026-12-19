@@ -38,6 +38,7 @@ src/                 编辑器 webview 前端（Vite + TypeScript，框架无关
   math.ts            KaTeX 公式：行内 `$...$` 扫描、块级 `$$...$$` StateField、失败回退
   svg.ts             内联 SVG：HTMLBlock / 段落内 `<svg>` 块渲染、XML 安全清洗、ID 前缀隔离、Shadow DOM 样式隔离
   mermaid.ts         Mermaid 图表：围栏块渲染、按需懒加载、串行队列与缓存、主题映射、错误回退
+  preview-window.ts  图形独立预览窗口：SVG / 引用 SVG 图片 / Mermaid 共用，克隆已渲染图形，支持缩放、拖拽平移、适应窗口与 100% 重置
   anchors.ts         标题锚点：GitHub 风格 slug（中文/重复去重）、`#anchor` 解析
   lazy-render.ts     重型渲染基础设施（懒加载 / 缓存 / 过期丢弃 / 失败回退）
   theme.ts           编辑器语义样式（全部走 CSS 变量，跟随 VS Code 主题）
