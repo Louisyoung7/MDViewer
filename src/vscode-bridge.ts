@@ -240,9 +240,11 @@ export class VsCodeBridge {
       if (typeof saved === "number" && saved >= 0 && saved <= text.length) {
         anchor = saved;
       } else {
-        // 与独立模式一致：默认停在第二行行首（空行），避免首屏露出 H1 的 #
+        // 与独立模式一致：首行是标题时默认停在第二行行首（空行），避免首屏露出 H1 的 #；
+        // 其他情况（例如以 $$ 公式块 / 代码块开头）停在文档开头，避免初始光标落进块内而直接显示源码
         const nl = text.indexOf("\n");
-        anchor = nl >= 0 && nl + 1 <= text.length ? nl + 1 : 0;
+        const firstLine = nl >= 0 ? text.slice(0, nl) : text;
+        anchor = nl >= 0 && /^#{1,6}\s/.test(firstLine.trimStart()) ? nl + 1 : 0;
       }
       selection = { anchor };
     }

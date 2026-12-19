@@ -27,7 +27,7 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 
 import { createLivePreview, tableField } from "./live-preview";
-import { mathField } from "./math";
+import { mathField, mathClickHandler } from "./math";
 import { svgField } from "./svg";
 import {
   codeBlockSettingsField,
@@ -68,7 +68,13 @@ export interface CreateEditorOptions {
 export function createEditor(opts: CreateEditorOptions) {
   /** Live Preview 插件（含表格 StateField）放在独立 Compartment，切 Source 模式时整块卸载 */
   const previewCompartment = new Compartment();
-  const liveExtensions = [createLivePreview(opts.host ?? {}), tableField, mathField, svgField];
+  const liveExtensions = [
+    createLivePreview(opts.host ?? {}),
+    tableField,
+    mathField,
+    mathClickHandler,
+    svgField,
+  ];
   /** 折行 / Tab 宽度来自宿主 editor.wordWrap / editor.tabSize，可热更新 */
   const wrapCompartment = new Compartment();
   const tabCompartment = new Compartment();

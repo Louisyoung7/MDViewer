@@ -1080,7 +1080,8 @@ export const tableField = StateField.define<TableState>({
       let tableLikeInsert = false;
       tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
         if (toB > fromB) {
-          const text = tr.newDoc.sliceString(fromB, Math.min(toB, fromB + 4000));
+          // 扫描完整插入区间，避免长文档整篇插入时遗漏 4000 字符之后的表格
+          const text = tr.newDoc.sliceString(fromB, toB);
           if (/(?:^|\n)\s*\|[^\n]*\|/.test(text)) tableLikeInsert = true;
         }
       });

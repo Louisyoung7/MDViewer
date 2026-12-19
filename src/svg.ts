@@ -557,10 +557,13 @@ export const svgField = StateField.define<SvgState>({
       let mayAdd = false;
       tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
         if (value.blocks.some((b) => fromA <= b.to + 2 && toA >= b.from - 2)) touched = true;
+        // 扫描完整插入区间，避免长文档整篇插入时遗漏 4000 字符之后的 SVG
         if (toB > fromB) {
-          const text = tr.newDoc.sliceString(fromB, Math.min(toB, fromB + 4000));
+          const text = tr.newDoc.sliceString(fromB, toB);
           if (/<svg\b/i.test(text) || /<\/svg/i.test(text)) mayAdd = true;
         }
+        const line = tr.newDoc.lineAt(Math.min(fromB, tr.newDoc.length));
+        if (/<\/?svg\b/i.test(line.text)) mayAdd = true;
       });
       if (touched || mayAdd) return scanSvg(tr.state);
 

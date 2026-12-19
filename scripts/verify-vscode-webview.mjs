@@ -974,7 +974,7 @@ const report = {};
     inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
   }));
 
-  // 点击块级公式 → 露出源码；移走光标恢复渲染
+  // 点击块级公式 → 源码显示在上方且下方继续渲染；移走光标恢复纯渲染
   const blockBox = await page.evaluate(() => {
     const el = document.querySelector(".cm-md-math-block");
     if (!el) return null;
@@ -982,23 +982,36 @@ const report = {};
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   });
   if (blockBox) await page.mouse.click(blockBox.x, blockBox.y);
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(450);
   const afterBlockClick = await page.evaluate(() => {
     const v = window.__editor.view;
     const line = v.state.doc.lineAt(v.state.selection.main.head);
+    const sourceLine = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("\\frac{1}{2}"),
+    );
+    const firstWidget = document.querySelector(".cm-md-math-block");
+    const sr = sourceLine?.getBoundingClientRect();
+    const wr = firstWidget?.getBoundingClientRect();
     return {
       blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+      blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
       activeLine: line.number,
       sourceVisible: document.querySelector(".cm-content").innerText.includes("\\frac{1}{2}"),
+      activeRendered: !!firstWidget?.querySelector(".katex"),
+      sourceAboveWidget: !!sr && !!wr && sr.top < wr.top,
     };
   });
   await page.evaluate(() => {
     const v = window.__editor.view;
     v.dispatch({ selection: { anchor: 0 } });
   });
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(300);
   const afterLeaveBlock = await page.evaluate(() => ({
     blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+    blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("\\frac{1}{2}"),
+    ),
   }));
 
   // 无公式文档首屏不加载 KaTeX；滚动到公式后才懒加载并渲染
@@ -1079,6 +1092,144 @@ const report = {};
     errors,
   };
   await lazyPage.close();
+  await page.close();
+}
+
+/* ================= 页面 7b：块级公式边界与点击编辑 ================= */
+{
+  const { page, errors } = await newPage();
+  const onlyFormula = "$$\nx = 1\n$$";
+  await page.evaluate(
+    ({ text, settings }) => {
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "math-boundary.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      );
+    },
+    { text: onlyFormula, settings: defaultSettings },
+  );
+  await page.waitForTimeout(900);
+  const initial = await page.evaluate(() => ({
+    blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+    blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("x = 1"),
+    ),
+  }));
+  const box = await page.evaluate(() => {
+    const el = document.querySelector(".cm-md-math-block");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  if (box) await page.mouse.click(box.x, box.y);
+  await page.waitForTimeout(450);
+  const afterClick = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.selection.main.head);
+    const sourceLine = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("x = 1"),
+    );
+    const widget = document.querySelector(".cm-md-math-block");
+    const sr = sourceLine?.getBoundingClientRect();
+    const wr = widget?.getBoundingClientRect();
+    return {
+      blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+      blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+      activeLine: line.number,
+      lineText: line.text,
+      sourceVisible: !!sourceLine,
+      activeRendered: !!widget?.querySelector(".katex"),
+      sourceAboveWidget: !!sr && !!wr && sr.top < wr.top,
+    };
+  });
+  // 光标在公式块末尾 / 文档末尾（点击下方空白处）时不应保持源码态
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: v.state.doc.length } });
+  });
+  await page.waitForTimeout(300);
+  const afterEndCursor = await page.evaluate(() => ({
+    blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+    blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.trim() === "$$",
+    ),
+  }));
+  report.mathBoundary = { initial, afterClick, afterEndCursor, errors };
+  await page.close();
+}
+
+/* ================= 页面 7c：长文档整篇插入后块级元素仍能识别 ================= */
+{
+  // VS Code 打开文档时是一次性整篇插入（空编辑器 → 全文），若增量扫描截断前 4000 字符，
+  // 4000 字符之后的 $$ 公式 / 内联 SVG / 表格会保持源码且无任何报错。
+  const { page, errors } = await newPage();
+  const filler = "这是一段普通正文，用来把公式推到文档四千字符之后。\n\n".repeat(160);
+  const longDoc = [
+    "# 第 4 步：算带宽",
+    "",
+    filler,
+    "- 依据：2PSK 带宽公式 $B = 2f_s$（公式②）",
+    "- 代入：$f_s = 1/T_s = 1/0.001 = 1000$ Hz",
+    "- 推算：",
+    "",
+    "$$B=2f_s=2000\\ \\text{Hz}\\qquad\\text{公式②}$$",
+    "",
+    "- 结果：$B = 2000$ Hz",
+    "",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="#00ff00"/></svg>',
+    "",
+    "| 列1 | 列2 |",
+    "| --- | --- |",
+    "| a | b |",
+  ].join("\n");
+  await page.evaluate(
+    ({ text, settings }) => {
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "long-doc.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      );
+    },
+    { text: longDoc, settings: defaultSettings },
+  );
+  await page.waitForTimeout(900);
+  await page.evaluate(() => {
+    const s = window.__editor.view.scrollDOM;
+    s.scrollTop = s.scrollHeight;
+  });
+  await page.waitForTimeout(700);
+  const longDocBlocks = await page.evaluate(() => ({
+    docLen: window.__editor.view.state.doc.length,
+    blockMath: document.querySelectorAll(".cm-md-math-block .katex").length,
+    blockMathText: [...document.querySelectorAll(".cm-md-math-block")].some((e) =>
+      e.textContent.includes("公式②"),
+    ),
+    rawMathLineVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("$$B=2f_s"),
+    ),
+    svgRendered: [...document.querySelectorAll(".cm-md-svg-block")].filter(
+      (e) => e.dataset.svgRendered === "true",
+    ).length,
+    tableRendered: document.querySelectorAll(".cm-md-table").length,
+  }));
+  report.longDocBlocks = { ...longDocBlocks, errors };
   await page.close();
 }
 

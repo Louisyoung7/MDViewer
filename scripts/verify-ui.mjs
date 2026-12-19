@@ -576,7 +576,54 @@ await page.waitForTimeout(200);
     inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
   }));
 
-  report.standaloneMath = { sampleMath, inlineReveal, inlineRestored, errors };
+  // 点击块级公式 → 源码显示在上方，渲染公式保留在下方；移走光标恢复纯渲染
+  await page.evaluate(() => {
+    document.querySelector(".cm-md-math-block")?.scrollIntoView({ block: "center" });
+  });
+  await page.waitForTimeout(300);
+  const blockBox = await page.evaluate(() => {
+    const el = document.querySelector(".cm-md-math-block");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  if (blockBox) await page.mouse.click(blockBox.x, blockBox.y);
+  await page.waitForTimeout(450);
+  const blockReveal = await page.evaluate(() => {
+    const sourceLine = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("\\int_{-\\infty}"),
+    );
+    const widget = document.querySelector(".cm-md-math-block");
+    const sr = sourceLine?.getBoundingClientRect();
+    const wr = widget?.getBoundingClientRect();
+    return {
+      blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+      sourceVisible: !!sourceLine,
+      activeRendered: !!widget?.querySelector(".katex"),
+      sourceAboveWidget: !!sr && !!wr && sr.top < wr.top,
+    };
+  });
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.doc.toString().indexOf("### 公式"));
+    v.dispatch({ selection: { anchor: line.from } });
+  });
+  await page.waitForTimeout(450);
+  const blockRestored = await page.evaluate(() => ({
+    blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("\\int_{-\\infty}"),
+    ),
+  }));
+
+  report.standaloneMath = {
+    sampleMath,
+    inlineReveal,
+    inlineRestored,
+    blockReveal,
+    blockRestored,
+    errors,
+  };
 }
 
 /* ================= 新增：独立 Web 锚点链接跳转 ================= */

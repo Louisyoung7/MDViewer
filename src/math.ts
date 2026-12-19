@@ -260,7 +260,13 @@ interface MathState {
 
 function isBlockActive(block: MathBlock, state: EditorState): boolean {
   for (const r of state.selection.ranges) {
-    if (r.from <= block.to && r.to >= block.from) return true;
+    if (r.empty) {
+      // 只有严格位于块内部的光标才视为编辑态：文档开头/末尾恰好与块边界重合时
+      // （打开以公式开头的文件、点击末尾公式下方）不应把公式藏掉
+      if (r.from > block.from && r.from < block.to) return true;
+    } else if (r.from < block.to && r.to > block.from) {
+      return true;
+    }
   }
   return false;
 }
@@ -272,14 +278,19 @@ function computeActive(blocks: MathBlock[], state: EditorState): boolean[] {
 function buildMathDeco(blocks: MathBlock[], active: boolean[]): DecorationSet {
   const out: Range<Decoration>[] = [];
   for (let i = 0; i < blocks.length; i++) {
-    if (active[i]) continue;
     const b = blocks[i];
-    out.push(
-      Decoration.replace({
-        block: true,
-        widget: new MathWidget(b.tex, true, b.raw),
-      }).range(b.from, b.to),
-    );
+    const widget = new MathWidget(b.tex, true, b.raw);
+    if (active[i]) {
+      // 编辑态：源码保留在上方可编辑，公式继续渲染在源码下方（块末尾挂块级 widget）
+      out.push(Decoration.widget({ block: true, side: 1, widget }).range(b.to));
+    } else {
+      out.push(
+        Decoration.replace({
+          block: true,
+          widget,
+        }).range(b.from, b.to),
+      );
+    }
   }
   return Decoration.set(out, true);
 }
@@ -302,12 +313,12 @@ export const mathField = StateField.define<MathState>({
       let mayAdd = false;
       tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
         if (value.blocks.some((b) => fromA <= b.to && toA >= b.from)) touched = true;
-        if (toB > fromB) {
-          const text = tr.newDoc.sliceString(fromB, Math.min(toB, fromB + 4000));
-          if (text.includes("$$")) mayAdd = true;
-          const line = tr.newDoc.lineAt(Math.min(fromB, tr.newDoc.length));
-          if (line.text.includes("$$")) mayAdd = true;
-        }
+        // 必须扫描完整插入区间：VS Code 打开长文档时整篇内容是一次性插入的，
+        // 只截前 4000 字符会让 4000 字符之后的 $$ 公式块永远不被识别（无报错、纯源码）。
+        if (toB > fromB && tr.newDoc.sliceString(fromB, toB).includes("$$")) mayAdd = true;
+        // 删除 / 合并行可能把两侧 $ 拼成 $$，检查改动点所在行
+        const line = tr.newDoc.lineAt(Math.min(fromB, tr.newDoc.length));
+        if (line.text.includes("$$")) mayAdd = true;
       });
       if (touched || mayAdd) return rebuildMath(parseMathBlocks(tr.state), tr.state);
 
@@ -336,3 +347,46 @@ export const mathField = StateField.define<MathState>({
 export function mathBlocksOf(state: EditorState): MathBlock[] {
   return state.field(mathField, false)?.blocks ?? [];
 }
+
+/** 点击块级公式 widget 时，把光标放到公式内容中的可编辑位置 */
+function mathEditPos(state: EditorState, block: MathBlock): number {
+  const firstLine = state.doc.lineAt(block.from).number;
+  const lastLine = state.doc.lineAt(Math.max(block.from, block.to - 1)).number;
+  if (lastLine > firstLine) {
+    return state.doc.line(firstLine + 1).from;
+  }
+  return Math.min(block.from + 2, Math.max(block.from + 1, block.to - 1));
+}
+
+/**
+ * 块级公式被替换成 widget 时，点击映射到的位置通常是块末尾 block.to；
+ * 激活态只认严格内部光标，因此这里显式把选区放进源码内容里，保证点击即可编辑。
+ */
+export const mathClickHandler = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    if (event.button !== 0) return false;
+    const target = event.target as HTMLElement | null;
+    const widgetEl = target?.closest?.(".cm-md-math-block") as HTMLElement | null;
+    if (!widgetEl) return false;
+    // 优先用 posAtDOM 定位 widget 自身：posAtCoords 在块级 widget 的视觉区域内
+    // 往往映射到块后一行的行首（block.to + 1），会落在块范围外导致点击不生效
+    let pos: number | null = null;
+    try {
+      const domPos = view.posAtDOM(widgetEl);
+      if (typeof domPos === "number") pos = domPos;
+    } catch {
+      // 忽略 DOM 映射失败，回退坐标映射
+    }
+    if (pos == null) pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    if (pos == null) return false;
+    const blocks = mathBlocksOf(view.state);
+    const block =
+      blocks.find((b) => pos >= b.from && pos <= b.to) ??
+      blocks.find((b) => pos > b.to && pos <= b.to + 1);
+    if (!block) return false;
+    event.preventDefault();
+    view.dispatch({ selection: { anchor: mathEditPos(view.state, block) } });
+    view.focus();
+    return true;
+  },
+});
