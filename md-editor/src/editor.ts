@@ -1,0 +1,118 @@
+import { EditorState, Compartment } from "@codemirror/state";
+import {
+  EditorView,
+  keymap,
+  highlightActiveLine,
+  drawSelection,
+  dropCursor,
+  rectangularSelection,
+} from "@codemirror/view";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+} from "@codemirror/commands";
+import {
+  syntaxHighlighting,
+  HighlightStyle,
+  bracketMatching,
+  indentOnInput,
+} from "@codemirror/language";
+import { tags as t } from "@lezer/highlight";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { languages } from "@codemirror/language-data";
+import { GFM, Subscript, Superscript } from "@lezer/markdown";
+import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
+
+import { livePreview, tableField } from "./live-preview";
+import { editorTheme } from "./theme";
+
+/** 围栏代码块内的语言高亮配色 */
+const codeHighlight = HighlightStyle.define([
+  { tag: t.keyword, color: "#c586c0" },
+  { tag: [t.string, t.special(t.string)], color: "#ce9178" },
+  { tag: t.number, color: "#b5cea8" },
+  { tag: [t.comment, t.lineComment, t.blockComment], color: "#6a9955" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: "#dcdcaa" },
+  { tag: t.typeName, color: "#4ec9b0" },
+  { tag: t.variableName, color: "#9cdcfe" },
+  { tag: t.propertyName, color: "#9cdcfe" },
+  { tag: [t.operator, t.punctuation], color: "#d4d4d4" },
+]);
+
+/** Live Preview 插件（含表格 StateField）放在独立 Compartment，切 Source 模式时整块卸载 */
+const previewCompartment = new Compartment();
+const liveExtensions = [livePreview, tableField];
+
+export type Mode = "live" | "source";
+
+export interface CreateEditorOptions {
+  parent: HTMLElement;
+  doc: string;
+  onChange?: (doc: string) => void;
+  onCursor?: (line: number) => void;
+}
+
+export function createEditor(opts: CreateEditorOptions) {
+  const state = EditorState.create({
+    doc: opts.doc,
+    extensions: [
+      // 基础编辑能力
+      history(),
+      drawSelection(),
+      dropCursor(),
+      rectangularSelection(),
+      highlightActiveLine(),
+      indentOnInput(),
+      bracketMatching(),
+
+      // Markdown 解析：GFM + 上下标，代码块按语言动态加载高亮
+      markdown({
+        base: markdownLanguage,
+        extensions: [GFM, Subscript, Superscript],
+        codeLanguages: languages,
+      }),
+      syntaxHighlighting(codeHighlight),
+
+      // Live Preview（可切换）
+      previewCompartment.of(liveExtensions),
+      editorTheme,
+
+      // 搜索 / 补全 / 快捷键
+      highlightSelectionMatches(),
+      autocompletion(),
+      keymap.of([
+        indentWithTab,
+        ...defaultKeymap,
+        ...historyKeymap,
+        ...searchKeymap,
+        ...completionKeymap,
+      ]),
+
+      // 更新监听
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) opts.onChange?.(u.state.doc.toString());
+        if (u.docChanged || u.selectionSet) {
+          const line = u.state.doc.lineAt(u.state.selection.main.head).number;
+          opts.onCursor?.(line);
+        }
+      }),
+    ],
+  });
+
+  const view = new EditorView({ state, parent: opts.parent });
+
+  /** 切换 Live / Source：Source 模式下移除 decoration，显示纯源码 */
+  let mode: Mode = "live";
+  function setMode(next: Mode) {
+    if (next === mode) return;
+    mode = next;
+    view.dispatch({
+      effects: previewCompartment.reconfigure(next === "live" ? liveExtensions : []),
+    });
+  }
+
+  return { view, setMode, get mode() { return mode; } };
+}

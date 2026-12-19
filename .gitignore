@@ -1,0 +1,24 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 参考仓库（浅克隆自 cweijan/vscode-office，仅作 UI/架构参考，不随项目提交）
+vscode-office/
+
+# 本地工作区记忆 / 临时数据
+.workbuddy/
+
+# 验证脚本生成的截图
+**/scripts/*.png
+
+# 日志与环境
+*.log
+.env
+.env.*
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
