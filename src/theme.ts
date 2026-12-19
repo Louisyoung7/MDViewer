@@ -1,7 +1,10 @@
 import { EditorView } from "@codemirror/view";
 
 /**
- * 编辑器视觉主题：One Dark Pro 配色（与侧栏 / 顶栏一致）。
+ * 编辑器视觉主题：全部颜色走语义 CSS 变量（style.css 定义）。
+ * - 独立 Web：默认 One Dark Pro 色板，亮色系统偏好时由 style.css 的媒体查询切换
+ * - VS Code webview：由 style.css 把 --bg / --fg / --accent… 映射到宿主 --vscode-* 变量
+ * 排版（字体/字号/行高/Tab）走 --md-* 变量，由 editor.ts 的 setTypography 从宿主配置写入。
  * 所有 markdown 语义样式挂在这里，与 live-preview.ts 的 class 一一对应。
  */
 export const editorTheme = EditorView.theme(
@@ -10,56 +13,59 @@ export const editorTheme = EditorView.theme(
       height: "100%",
       backgroundColor: "var(--bg)",
       color: "var(--fg)",
-      fontSize: "14.5px",
+      fontSize: "var(--md-font-size, 14.5px)",
     },
     ".cm-scroller": {
       fontFamily:
-        '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
-      lineHeight: "1.78",
+        'var(--md-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif)',
+      lineHeight: "var(--md-line-height, 1.78)",
       overflow: "auto",
       scrollbarWidth: "thin",
-      scrollbarColor: "#3e4452 transparent",
+      scrollbarColor: "var(--scrollbar) transparent",
     },
     ".cm-scroller::-webkit-scrollbar": { width: "10px", height: "10px" },
     ".cm-scroller::-webkit-scrollbar-thumb": {
-      backgroundColor: "#3e4452",
+      backgroundColor: "var(--scrollbar)",
       borderRadius: "5px",
       border: "2px solid var(--bg)",
     },
     ".cm-content": {
       padding: "20px 48px 45vh 56px",
       caretColor: "var(--accent)",
+      tabSize: "var(--md-tab-size, 4)",
     },
     ".cm-line": { padding: "0" },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
-      backgroundColor: "#3e4451",
+      backgroundColor: "var(--selection-bg)",
     },
     ".cm-gutters": {
       backgroundColor: "var(--bg)",
-      color: "#5c6370",
+      color: "var(--fg-dim)",
       border: "none",
     },
     ".cm-activeLine": { backgroundColor: "transparent" },
 
-    // 搜索面板（暗色适配）
+    // 搜索面板
     ".cm-panels": {
       backgroundColor: "var(--panel)",
       color: "var(--fg)",
+      borderColor: "var(--border)",
     },
     ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
+    ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--border)" },
     ".cm-searchMatch": {
-      backgroundColor: "rgba(97, 175, 239, 0.22)",
-      outline: "1px solid rgba(97, 175, 239, 0.6)",
+      backgroundColor: "var(--mark-bg)",
+      outline: "1px solid var(--mark-border)",
     },
     ".cm-searchMatch.cm-searchMatch-selected": {
-      backgroundColor: "rgba(97, 175, 239, 0.45)",
+      backgroundColor: "var(--mark-selected-bg)",
     },
     ".cm-textfield": {
-      backgroundColor: "var(--bg)",
-      border: "1px solid var(--table-border)",
+      backgroundColor: "var(--input-bg)",
+      border: "1px solid var(--input-border)",
       borderRadius: "4px",
-      color: "var(--fg)",
+      color: "var(--input-fg)",
       padding: "2px 6px",
       outline: "none",
     },
@@ -67,18 +73,23 @@ export const editorTheme = EditorView.theme(
       borderColor: "var(--accent)",
       boxShadow: "0 0 0 1px var(--accent-soft)",
     },
+    ".cm-textfield::placeholder": { color: "var(--fg-dim)" },
     ".cm-button": {
       backgroundImage: "none",
-      backgroundColor: "#363b46",
-      border: "1px solid #4b5263",
+      backgroundColor: "var(--button-bg)",
+      border: "1px solid var(--button-border)",
       borderRadius: "4px",
-      color: "var(--fg-strong)",
+      color: "var(--button-fg)",
     },
     ".cm-button:hover": {
-      backgroundColor: "#3e4451",
-      borderColor: "#5b6372",
+      backgroundColor: "var(--button-hover-bg)",
+      borderColor: "var(--button-border)",
     },
-    ".cm-button:active": { backgroundColor: "#4b5263" },
+    ".cm-button:active": { backgroundColor: "var(--button-active-bg)" },
+    ".cm-button:focus-visible, .cm-textfield:focus-visible": {
+      outline: "1px solid var(--accent)",
+      outlineOffset: "1px",
+    },
     ".cm-search": {
       display: "flex",
       alignItems: "center",
@@ -97,13 +108,13 @@ export const editorTheme = EditorView.theme(
     ".cm-search button[name=close]:hover": { color: "var(--fg-strong)" },
 
     // ---- 标题 ----
-    ".cm-md-h": { fontWeight: "600", color: "#c8ccd4" },
+    ".cm-md-h": { fontWeight: "600", color: "var(--heading)" },
     ".cm-md-h1": {
       fontSize: "1.8em",
       lineHeight: "1.35",
       paddingTop: "8px",
       paddingBottom: "6px",
-      color: "#d7dae0",
+      color: "var(--fg-strong)",
     },
     ".cm-md-h2": {
       fontSize: "1.42em",
@@ -121,13 +132,14 @@ export const editorTheme = EditorView.theme(
     ".cm-md-h5, .cm-md-h6": { fontSize: "1em" },
 
     // ---- 行内语义 ----
-    ".cm-md-strong": { fontWeight: "700", color: "#d7dae0" },
+    ".cm-md-strong": { fontWeight: "700", color: "var(--fg-strong)" },
     ".cm-md-em": { fontStyle: "italic" },
     ".cm-md-strike": { textDecoration: "line-through", opacity: "0.62" },
     ".cm-md-inline-code": {
       backgroundColor: "var(--code-bg)",
-      color: "#d7dae0",
-      fontFamily: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace',
+      color: "var(--fg-strong)",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
       fontSize: "0.9em",
       borderRadius: "4px",
       padding: "1px 5px",
@@ -161,15 +173,15 @@ export const editorTheme = EditorView.theme(
     ".cm-md-bullet": {
       display: "inline-block",
       width: "0.72em",
-      color: "#7f848e",
+      color: "var(--fg-dim)",
       fontWeight: "600",
     },
-    ".cm-md-listmark": { color: "#7f848e" },
+    ".cm-md-listmark": { color: "var(--fg-dim)" },
 
     // ---- 引用 / 分割线 ----
     ".cm-md-quote": {
-      color: "#8a919e",
-      boxShadow: "inset 2px 0 0 #4b5263",
+      color: "var(--quote-fg)",
+      boxShadow: "inset 2px 0 0 var(--quote-bar)",
       paddingLeft: "14px !important",
     },
     ".cm-md-hr": { borderTop: "1px solid var(--table-border)", paddingTop: "2px" },
@@ -177,7 +189,8 @@ export const editorTheme = EditorView.theme(
     // ---- 代码块 ----
     ".cm-md-codeblock": {
       backgroundColor: "var(--code-bg)",
-      fontFamily: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace',
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
       fontSize: "0.92em",
       paddingLeft: "14px",
       paddingRight: "14px",
@@ -225,9 +238,9 @@ export const editorTheme = EditorView.theme(
       height: "14px",
       margin: "0 6px 0 0",
       verticalAlign: "middle",
-      border: "1.5px solid #6b7280",
+      border: "1.5px solid var(--checkbox-border)",
       borderRadius: "3px",
-      backgroundColor: "transparent",
+      backgroundColor: "var(--checkbox-bg)",
       cursor: "pointer",
       flexShrink: "0",
     },
@@ -262,7 +275,7 @@ export const editorTheme = EditorView.theme(
     ".cm-md-table th": {
       backgroundColor: "var(--panel-hover)",
       fontWeight: "600",
-      color: "#d7dae0",
+      color: "var(--fg-strong)",
     },
     ".cm-md-table td": { color: "var(--fg)" },
   },

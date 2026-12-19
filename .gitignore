@@ -2,7 +2,8 @@
 node_modules/
 dist/
 *.tsbuildinfo
-extension/media/
+extension/media/webview/
+*.vsix
 
 # 本地工作区记忆 / 临时数据
 .workbuddy/

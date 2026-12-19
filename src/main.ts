@@ -5,6 +5,7 @@ import { createEditor, type Mode } from "./editor";
 import { FileManager, readDraft } from "./file";
 import { extractHeadings, Outline } from "./outline";
 import { SAMPLE, stressDoc } from "./sample";
+import type { EditorSettings } from "./protocol";
 import { createVsCodeHost, getVsCodeApi, VsCodeBridge } from "./vscode-bridge";
 import {
   toggleInline,
@@ -49,6 +50,10 @@ let toastTimer: number | undefined;
 let bridge: VsCodeBridge | null = null;
 let fileManager: FileManager | undefined;
 let currentFileName = "未命名.md";
+/** VS Code 宿主下发的设置（排版、默认模式、块手柄、默认宽度/对齐） */
+let hostSettings: EditorSettings | null = null;
+let showBlockHandle = true;
+let hasPersistedEditorLayout = false;
 
 function showToast(message: string) {
   toast.textContent = message;
@@ -125,11 +130,11 @@ function replaceDoc(doc: string) {
   view.focus();
 }
 
-function setMode(mode: Mode) {
+function setMode(mode: Mode, persist = true) {
   editor.setMode(mode);
   modeLive.classList.toggle("active", mode === "live");
   modeSource.classList.toggle("active", mode === "source");
-  bridge?.setPersistedState({ mode });
+  if (persist) bridge?.setPersistedState({ mode });
 }
 
 function resetToSample() {
@@ -148,6 +153,17 @@ function exportCurrent() {
   const text = view.state.doc.toString();
   if (fileManager) exportMarkdown(text, fileManager.currentName);
   else bridge?.exportMarkdown(text, currentFileName);
+}
+
+/** 宿主设置应用：排版与块手柄实时生效；默认模式 / 默认布局只在首次且无持久化状态时套用 */
+function applyHostSettings(settings: EditorSettings, initial: boolean) {
+  hostSettings = settings;
+  editor.setTypography(settings.typography);
+  showBlockHandle = settings.showBlockHandle;
+  if (!showBlockHandle) handle.hidden = true;
+  if (initial && !hasPersistedEditorLayout) {
+    setEditorLayout({ ...settings.layout }, false);
+  }
 }
 
 /* ---------------- 初始化 ---------------- */
@@ -172,11 +188,14 @@ if (vscodeApi && vscodeHost) {
       updateStat();
       refreshOutline();
       outline.setActiveLine(currentLine);
-      if (bridge?.getPersistedMode() === "source") setMode("source");
+      // 持久化的模式优先；没有则用宿主配置 mdviewer.defaultMode
+      setMode(bridge?.getPersistedMode() ?? hostSettings?.defaultMode ?? "live", false);
       view.focus();
     },
+    onSettings: (settings, initial) => applyHostSettings(settings, initial),
   });
   bridge = vscodeBridge;
+  (window as unknown as { __vscodeBridge: VsCodeBridge | null }).__vscodeBridge = bridge;
   // 独立 Web 模式的文件入口在 VS Code 里由宿主接管（打开/保存/更多菜单）
   for (const id of ["btn-open", "btn-reset", "btn-settings"]) {
     const el = document.getElementById(id);
@@ -488,7 +507,9 @@ function setEditorLayout(patch: Partial<EditorLayout>, persist = true) {
   if (persist) saveEditorLayout();
 }
 
-editorLayout = { ...editorLayout, ...readSavedEditorLayout() };
+const savedEditorLayout = readSavedEditorLayout();
+hasPersistedEditorLayout = Object.keys(savedEditorLayout).length > 0;
+editorLayout = { ...editorLayout, ...savedEditorLayout };
 syncEditorLayoutUi();
 
 layoutBtn.addEventListener("click", (e) => {
@@ -627,6 +648,7 @@ settingsMenu.addEventListener("click", (e) => {
 let hoverLine: { from: number; to: number } | null = null;
 
 editorWrap.addEventListener("mousemove", (e) => {
+  if (!showBlockHandle) return;
   const target = e.target as HTMLElement;
   if (target.closest(".block-handle")) return;
   const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });

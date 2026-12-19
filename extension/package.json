@@ -1,15 +1,23 @@
 {
-  "name": "mdviewer-vscode",
+  "name": "mdviewer",
   "displayName": "MDViewer Markdown",
-  "description": "Obsidian-style Live Preview Markdown editor (CodeMirror 6) for VS Code",
+  "description": "Obsidian 风格的 Markdown Live Preview 编辑器（CodeMirror 6）：渲染态显示、点击露源码，支持大纲、宽度对齐、公式与表格。",
   "version": "0.1.0",
   "publisher": "louisyoung7",
-  "private": true,
+  "license": "MIT",
+  "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.90.0"
   },
   "categories": [
     "Other"
+  ],
+  "keywords": [
+    "markdown",
+    "live preview",
+    "editor",
+    "wysiwyg",
+    "outline"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -27,6 +35,90 @@
         ],
         "priority": "option"
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "mdviewer.openWith",
+        "title": "Open with MDViewer",
+        "category": "MDViewer"
+      },
+      {
+        "command": "mdviewer.setAsDefault",
+        "title": "Set as Default Editor for Markdown",
+        "category": "MDViewer"
+      },
+      {
+        "command": "mdviewer.restoreDefaultEditor",
+        "title": "Restore VS Code Default Editor for Markdown",
+        "category": "MDViewer"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "mdviewer.openWith",
+          "when": "resourceExtname == .md || resourceExtname == .markdown",
+          "group": "navigation@9"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "MDViewer",
+      "properties": {
+        "mdviewer.defaultMode": {
+          "type": "string",
+          "enum": [
+            "live",
+            "source"
+          ],
+          "enumDescriptions": [
+            "Live Preview：渲染态显示，光标进入显示源码",
+            "Source：始终显示 Markdown 源码"
+          ],
+          "default": "live",
+          "description": "新打开文档的初始视图模式（已有记忆状态时以记忆状态为准）"
+        },
+        "mdviewer.showBlockHandle": {
+          "type": "boolean",
+          "default": true,
+          "description": "悬停段落时在左侧显示块手柄（+ 插入段落 / 拖拽点）"
+        },
+        "mdviewer.defaultWidthMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "fixed"
+          ],
+          "enumDescriptions": [
+            "自适应：铺满编辑区可用宽度",
+            "固定：按指定宽度显示"
+          ],
+          "default": "auto",
+          "description": "新打开文档的编辑面宽度模式（已有记忆状态时以记忆状态为准）"
+        },
+        "mdviewer.editorWidth": {
+          "type": "number",
+          "default": 860,
+          "minimum": 360,
+          "maximum": 2000,
+          "description": "固定宽度模式下的编辑面宽度（像素）；超出可用区域时自动收缩"
+        },
+        "mdviewer.editorAlign": {
+          "type": "string",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "enumDescriptions": [
+            "左对齐",
+            "居中",
+            "右对齐"
+          ],
+          "default": "center",
+          "description": "固定宽度模式下编辑面的水平对齐方式"
+        }
+      }
+    }
   }
 }

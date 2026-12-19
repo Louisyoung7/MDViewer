@@ -1,18 +1,198 @@
-/* One Dark Pro 配色（对齐参考界面） */
+/*
+ * 语义色板
+ * - 默认：One Dark Pro（参考界面），独立 Web 的深色外观
+ * - 独立 Web 亮色系统偏好：@media (prefers-color-scheme: light) 覆盖为 One Light 风格
+ * - VS Code webview（body.vscode-dark / vscode-light / vscode-high-contrast*）：
+ *   全部映射到宿主注入的 --vscode-* 变量，主题切换时自动跟随、无需刷新
+ */
 :root {
+  color-scheme: dark;
+
+  /* 页面 / 面板 */
   --bg: #282c34;
   --panel: #21252b;
   --panel-hover: #2c313a;
   --active-bg: #363b46;
+  --hover-bg: rgba(255, 255, 255, 0.04);
+  --strong-hover-bg: #353b47;
   --border: #181a1f;
   --border-soft: #2c313a;
   --table-border: #3e4452;
+  --sep-bg: #3a3f4b;
+
+  /* 文字 */
   --fg: #abb2bf;
   --fg-strong: #d7dae0;
   --fg-dim: #7f848e;
+  --heading: #c8ccd4;
+  --icon: #868e9c;
+  --icon-dim: #6e7681;
+  --otree-depth-0: #c8ccd4;
+  --otree-depth-1: #bcc2cd;
+  --otree-depth-2: #aab1bd;
+  --quote-fg: #8a919e;
+  --quote-bar: #4b5263;
+
+  /* 强调色 */
   --accent: #61afef;
   --accent-soft: rgba(97, 175, 239, 0.14);
+  --accent-contrast: #ffffff;
+
+  /* 编辑区 */
   --code-bg: #21252b;
+  --selection-bg: #3e4451;
+  --scrollbar: #3e4452;
+  --mark-bg: rgba(97, 175, 239, 0.22);
+  --mark-border: rgba(97, 175, 239, 0.6);
+  --mark-selected-bg: rgba(97, 175, 239, 0.45);
+  --checkbox-border: #6b7280;
+  --checkbox-bg: transparent;
+
+  /* 浮层 / 控件 */
+  --menu-bg: #2c313a;
+  --menu-fg: #abb2bf;
+  --menu-border: #3e4452;
+  --seg-bg: rgba(0, 0, 0, 0.22);
+  --seg-active-bg: #3e4452;
+  --seg-active-fg: #d7dae0;
+  --input-bg: #282c34;
+  --input-border: #3e4452;
+  --input-fg: #abb2bf;
+  --button-bg: #363b46;
+  --button-border: #4b5263;
+  --button-hover-bg: #3e4451;
+  --button-active-bg: #4b5263;
+  --button-fg: #d7dae0;
+  --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --drop-overlay-bg: rgba(40, 44, 52, 0.88);
+}
+
+/* 独立 Web：跟随系统亮色偏好 */
+@media (prefers-color-scheme: light) {
+  body:not(.vscode-dark):not(.vscode-light):not(.vscode-high-contrast):not(.vscode-high-contrast-light) {
+    color-scheme: light;
+    --bg: #fafafa;
+    --panel: #f0f0f1;
+    --panel-hover: #e7e7e9;
+    --active-bg: #dfe3ea;
+    --hover-bg: rgba(0, 0, 0, 0.04);
+    --strong-hover-bg: #dedee2;
+    --border: #d5d5da;
+    --border-soft: #e3e3e7;
+    --table-border: #cfcfd5;
+    --sep-bg: #d5d5da;
+    --fg: #383a42;
+    --fg-strong: #1f2025;
+    --fg-dim: #8b8d96;
+    --heading: #1f2025;
+    --icon: #7c7e88;
+    --icon-dim: #9a9ca4;
+    --otree-depth-0: #1f2025;
+    --otree-depth-1: #383a42;
+    --otree-depth-2: #5c5e68;
+    --quote-fg: #6a6c76;
+    --quote-bar: #c3c6cf;
+    --accent: #4078f2;
+    --accent-soft: rgba(64, 120, 242, 0.12);
+    --accent-contrast: #ffffff;
+    --code-bg: #f0f0f1;
+    --selection-bg: #cfe0ff;
+    --scrollbar: #c4c4ca;
+    --mark-bg: rgba(64, 120, 242, 0.18);
+    --mark-border: rgba(64, 120, 242, 0.55);
+    --mark-selected-bg: rgba(64, 120, 242, 0.36);
+    --checkbox-border: #8a8c96;
+    --checkbox-bg: #ffffff;
+    --menu-bg: #ffffff;
+    --menu-fg: #383a42;
+    --menu-border: #cfcfd5;
+    --seg-bg: rgba(0, 0, 0, 0.06);
+    --seg-active-bg: #d7dbe3;
+    --seg-active-fg: #1f2025;
+    --input-bg: #ffffff;
+    --input-border: #cfcfd5;
+    --input-fg: #383a42;
+    --button-bg: #e7e7e9;
+    --button-border: #cfcfd5;
+    --button-hover-bg: #dedee2;
+    --button-active-bg: #d2d2d8;
+    --button-fg: #383a42;
+    --shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+    --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.14);
+    --drop-overlay-bg: rgba(250, 250, 250, 0.9);
+  }
+}
+
+/* VS Code webview：颜色全部来自宿主主题变量 */
+body.vscode-dark,
+body.vscode-light,
+body.vscode-high-contrast,
+body.vscode-high-contrast-light {
+  --bg: var(--vscode-editor-background, #282c34);
+  --panel: var(--vscode-sideBar-background, var(--vscode-editor-background, #21252b));
+  --panel-hover: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.18)));
+  --active-bg: var(--vscode-list-activeSelectionBackground, rgba(128, 128, 128, 0.24));
+  --hover-bg: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+  --strong-hover-bg: var(--vscode-toolbar-activeBackground, rgba(128, 128, 128, 0.22));
+  --border: var(--vscode-panel-border, var(--vscode-editorGroup-border, rgba(128, 128, 128, 0.35)));
+  --border-soft: var(--vscode-editorWidget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.25)));
+  --table-border: var(--vscode-editorWidget-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.4)));
+  --sep-bg: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  --fg: var(--vscode-editor-foreground, #abb2bf);
+  --fg-strong: var(--vscode-foreground, #d7dae0);
+  --fg-dim: var(--vscode-descriptionForeground, #7f848e);
+  --heading: var(--vscode-editor-foreground, #c8ccd4);
+  --icon: var(--vscode-icon-foreground, #868e9c);
+  --icon-dim: var(--vscode-descriptionForeground, #6e7681);
+  --otree-depth-0: var(--vscode-foreground, #c8ccd4);
+  --otree-depth-1: var(--vscode-editor-foreground, #bcc2cd);
+  --otree-depth-2: var(--vscode-descriptionForeground, #aab1bd);
+  --quote-fg: var(--vscode-descriptionForeground, #8a919e);
+  --quote-bar: var(--vscode-textBlockQuote-border, #4b5263);
+  --accent: var(--vscode-textLink-foreground, #61afef);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-contrast: var(--vscode-button-foreground, #ffffff);
+  --code-bg: var(--vscode-textCodeBlock-background, var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.16)));
+  --selection-bg: var(--vscode-editor-selectionBackground, rgba(97, 175, 239, 0.3));
+  --scrollbar: var(--vscode-scrollbarSlider-background, #3e4452);
+  --mark-bg: var(--vscode-editor-findMatchHighlightBackground, rgba(97, 175, 239, 0.22));
+  --mark-border: var(--vscode-editor-findMatchBorder, rgba(97, 175, 239, 0.6));
+  --mark-selected-bg: var(--vscode-editor-findMatchBackground, rgba(97, 175, 239, 0.45));
+  --checkbox-border: var(--vscode-checkbox-border, #6b7280);
+  --checkbox-bg: var(--vscode-checkbox-background, transparent);
+  --menu-bg: var(--vscode-menu-background, var(--vscode-editorWidget-background, #2c313a));
+  --menu-fg: var(--vscode-menu-foreground, var(--vscode-foreground, #abb2bf));
+  --menu-border: var(--vscode-menu-border, var(--vscode-editorWidget-border, #3e4452));
+  --seg-bg: var(--vscode-input-background, rgba(128, 128, 128, 0.12));
+  --seg-active-bg: var(--vscode-button-background, #3e4452);
+  --seg-active-fg: var(--vscode-button-foreground, #d7dae0);
+  --input-bg: var(--vscode-input-background, #282c34);
+  --input-border: var(--vscode-input-border, var(--vscode-panel-border, #3e4452));
+  --input-fg: var(--vscode-input-foreground, #abb2bf);
+  --button-bg: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.2));
+  --button-border: var(--vscode-button-border, var(--vscode-panel-border, #4b5263));
+  --button-hover-bg: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.3));
+  --button-active-bg: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.35));
+  --button-fg: var(--vscode-button-secondaryForeground, #d7dae0);
+  --shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+  --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.26);
+  --drop-overlay-bg: color-mix(in srgb, var(--bg) 88%, transparent);
+}
+body.vscode-dark,
+body.vscode-high-contrast {
+  color-scheme: dark;
+}
+body.vscode-light,
+body.vscode-high-contrast-light {
+  color-scheme: light;
+}
+body.vscode-high-contrast,
+body.vscode-high-contrast-light {
+  --border: var(--vscode-contrastBorder, var(--vscode-panel-border, #ffffff));
+  --table-border: var(--vscode-contrastBorder, var(--vscode-editorWidget-border, #ffffff));
+  --menu-border: var(--vscode-contrastBorder, var(--vscode-menu-border, #ffffff));
+  --input-border: var(--vscode-contrastBorder, var(--vscode-input-border, #ffffff));
 }
 
 * { box-sizing: border-box; }
@@ -60,7 +240,7 @@ html, body {
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #868e9c;
+  color: var(--icon);
   cursor: pointer;
 }
 
@@ -85,7 +265,7 @@ html, body {
 }
 
 .icon-btn:active {
-  background: #353b47;
+  background: var(--strong-hover-bg);
 }
 
 .toolbar .sep {
@@ -93,7 +273,7 @@ html, body {
   height: 16px;
   margin: 0 7px;
   flex-shrink: 0;
-  background: #3a3f4b;
+  background: var(--sep-bg);
 }
 
 .spacer { flex: 1; }
@@ -132,12 +312,12 @@ html, body {
   bottom: 24px;
   z-index: 100;
   padding: 7px 14px;
-  border: 1px solid var(--table-border);
+  border: 1px solid var(--menu-border);
   border-radius: 6px;
-  background: #2c313a;
+  background: var(--menu-bg);
   color: var(--fg-strong);
   font-size: 12.5px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-sm);
   transform: translateX(-50%);
 }
 .toast[hidden] { display: none; }
@@ -150,10 +330,11 @@ html, body {
   z-index: 30;
   min-width: 178px;
   padding: 4px;
-  border: 1px solid var(--table-border);
+  border: 1px solid var(--menu-border);
   border-radius: 6px;
-  background: #2c313a;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  background: var(--menu-bg);
+  color: var(--menu-fg);
+  box-shadow: var(--shadow);
 }
 .menu[hidden] { display: none; }
 .menu button {
@@ -163,7 +344,7 @@ html, body {
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--fg);
+  color: var(--menu-fg);
   font: inherit;
   font-size: 12.5px;
   text-align: left;
@@ -182,10 +363,11 @@ html, body {
   z-index: 30;
   width: 256px;
   padding: 10px 12px 11px;
-  border: 1px solid var(--table-border);
+  border: 1px solid var(--menu-border);
   border-radius: 6px;
-  background: #2c313a;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  background: var(--menu-bg);
+  color: var(--menu-fg);
+  box-shadow: var(--shadow);
   font-size: 12px;
 }
 .layout-menu[hidden] { display: none; }
@@ -213,7 +395,7 @@ html, body {
   gap: 2px;
   padding: 2px;
   border-radius: 5px;
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--seg-bg);
 }
 .seg button {
   min-width: 34px;
@@ -221,14 +403,14 @@ html, body {
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--fg);
+  color: var(--menu-fg);
   font: inherit;
   font-size: 12px;
   line-height: 18px;
   cursor: pointer;
 }
-.seg button:hover { background: var(--panel-hover); color: var(--fg-strong); }
-.seg button.active { background: #3e4452; color: var(--fg-strong); }
+.seg button:hover { background: var(--hover-bg); color: var(--fg-strong); }
+.seg button.active { background: var(--seg-active-bg); color: var(--seg-active-fg); }
 .lmenu-field {
   display: inline-flex;
   align-items: center;
@@ -240,11 +422,11 @@ html, body {
   width: 76px;
   height: 26px;
   padding: 0 6px;
-  border: 1px solid var(--table-border);
+  border: 1px solid var(--input-border);
   border-radius: 4px;
   outline: none;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--input-bg);
+  color: var(--input-fg);
   font: inherit;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -254,7 +436,7 @@ html, body {
 .lmenu-hint {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--border-soft);
   color: var(--fg-dim);
   font-size: 11px;
   line-height: 1.55;
@@ -325,11 +507,11 @@ body.resizing-outline .block-handle { display: none !important; }
   overflow-x: hidden;
   padding: 10px 8px 28px 6px;
   scrollbar-width: thin;
-  scrollbar-color: #3e4452 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 .outline-body::-webkit-scrollbar { width: 9px; }
 .outline-body::-webkit-scrollbar-thumb {
-  background: #3e4452;
+  background: var(--scrollbar);
   border-radius: 5px;
   border: 2px solid var(--panel);
 }
@@ -345,7 +527,7 @@ body.resizing-outline .block-handle { display: none !important; }
   line-height: 1.35;
   cursor: pointer;
 }
-.otree-row:hover { background: rgba(255, 255, 255, 0.04); }
+.otree-row:hover { background: var(--hover-bg); }
 .otree-row.active {
   background: var(--active-bg);
   color: var(--fg-strong);
@@ -363,7 +545,7 @@ body.resizing-outline .block-handle { display: none !important; }
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #6e7681;
+  color: var(--icon-dim);
   cursor: pointer;
 }
 .otree-chevron svg {
@@ -394,9 +576,9 @@ body.resizing-outline .block-handle { display: none !important; }
   text-overflow: ellipsis;
   cursor: pointer;
 }
-.otree-row.depth-0 .otree-label { font-weight: 600; font-size: 13.5px; color: #c8ccd4; }
-.otree-row.depth-1 .otree-label { color: #bcc2cd; }
-.otree-row.depth-2 .otree-label { color: #aab1bd; }
+.otree-row.depth-0 .otree-label { font-weight: 600; font-size: 13.5px; color: var(--otree-depth-0); }
+.otree-row.depth-1 .otree-label { color: var(--otree-depth-1); }
+.otree-row.depth-2 .otree-label { color: var(--otree-depth-2); }
 .otree-row.active .otree-label { color: var(--fg-strong); }
 .otree-children[hidden] { display: none; }
 
@@ -450,7 +632,7 @@ body.resizing-outline .block-handle { display: none !important; }
   justify-content: center;
   border: 1.5px dashed var(--accent);
   border-radius: 10px;
-  background: rgba(40, 44, 52, 0.88);
+  background: var(--drop-overlay-bg);
   color: var(--accent);
   font-size: 14px;
   pointer-events: none;
@@ -480,7 +662,7 @@ body.resizing-outline .block-handle { display: none !important; }
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #6e7681;
+  color: var(--icon-dim);
   cursor: pointer;
 }
 .block-handle button:hover {

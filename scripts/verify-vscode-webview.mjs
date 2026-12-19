@@ -8,6 +8,20 @@ import { chromium } from "playwright";
 const URL = "http://127.0.0.1:5173/";
 const browser = await chromium.launch({ headless: true });
 
+/** 默认宿主设置（与协议 EditorSettings 对应）；各用例可覆盖 */
+const defaultSettings = {
+  typography: { fontFamily: "", fontSize: 14, lineHeight: 0, tabSize: 4, wordWrap: true },
+  defaultMode: "live",
+  showBlockHandle: true,
+  layout: { widthMode: "auto", width: 860, align: "center" },
+};
+const withSettings = (patch = {}) => ({
+  ...defaultSettings,
+  ...patch,
+  typography: { ...defaultSettings.typography, ...(patch.typography ?? {}) },
+  layout: { ...defaultSettings.layout, ...(patch.layout ?? {}) },
+});
+
 async function newPage(presetState) {
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   const errors = [];
@@ -18,6 +32,14 @@ async function newPage(presetState) {
   await page.addInitScript((preset) => {
     window.__hostMessages = [];
     window.__savedState = preset ?? undefined;
+    // 模拟 VS Code webview 预载脚本：window 冒泡阶段把 Ctrl/Cmd+Z/Y 转发给宿主工作台
+    window.__preloadForwarded = [];
+    window.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && [90, 89].includes(e.keyCode)) {
+        e.preventDefault();
+        window.__preloadForwarded.push({ key: e.key, code: e.code, shiftKey: e.shiftKey });
+      }
+    });
     const api = {
       postMessage(message) {
         window.__hostMessages.push(message);
@@ -67,7 +89,7 @@ const report = {};
     "",
   ].join("\n");
   await page.evaluate(
-    ({ text }) => {
+    ({ text, settings }) => {
       window.postMessage(
         {
           type: "init",
@@ -76,11 +98,12 @@ const report = {};
           resourceBase: location.origin + "/",
           resourceRoot: location.origin + "/",
           dirty: false,
+          settings,
         },
         "*",
       );
     },
-    { text: initText },
+    { text: initText, settings: defaultSettings },
   );
   await page.waitForTimeout(400);
 
@@ -248,6 +271,103 @@ const report = {};
     savedMode: window.__savedState?.mode,
   }));
 
+  /* ---------- 主题跟随 VS Code：body 主题类 + --vscode-* 变量，切换不刷新实时生效 ---------- */
+  report.themeFollow = await page.evaluate(() => {
+    const body = document.body;
+    const style = body.style;
+    const read = () => {
+      const cs = getComputedStyle;
+      return {
+        bodyClass: body.className,
+        bodyBg: cs(body).backgroundColor,
+        sidebarBg: cs(document.querySelector(".outline")).backgroundColor,
+        toolbarBg: cs(document.querySelector(".toolbar")).backgroundColor,
+        editorBg: cs(document.querySelector(".cm-editor")).backgroundColor,
+        editorFg: cs(document.querySelector(".cm-editor")).color,
+        accentVar: cs(body).getPropertyValue("--accent").trim(),
+        menuBgVar: cs(body).getPropertyValue("--menu-bg").trim(),
+        selectionBg: cs(body).getPropertyValue("--selection-bg").trim(),
+      };
+    };
+    // 模拟 VS Code 亮色主题
+    body.className = "vscode-light";
+    style.setProperty("--vscode-editor-background", "#ffffff");
+    style.setProperty("--vscode-editor-foreground", "#333333");
+    style.setProperty("--vscode-sideBar-background", "#f3f3f3");
+    style.setProperty("--vscode-textLink-foreground", "#005fb8");
+    style.setProperty("--vscode-foreground", "#1f1f1f");
+    style.setProperty("--vscode-descriptionForeground", "#6c6c6c");
+    style.setProperty("--vscode-menu-background", "#ffffff");
+    style.setProperty("--vscode-editor-selectionBackground", "#add6ff");
+    const light = read();
+    // 切换为暗色主题：只换 body 类与变量值
+    body.className = "vscode-dark";
+    style.setProperty("--vscode-editor-background", "#1e1e1e");
+    style.setProperty("--vscode-editor-foreground", "#d4d4d4");
+    style.setProperty("--vscode-sideBar-background", "#252526");
+    style.setProperty("--vscode-textLink-foreground", "#3794ff");
+    style.setProperty("--vscode-foreground", "#cccccc");
+    style.setProperty("--vscode-descriptionForeground", "#9d9d9d");
+    style.setProperty("--vscode-menu-background", "#252526");
+    style.setProperty("--vscode-editor-selectionBackground", "#264f78");
+    const dark = read();
+    // 高对比：边框走 contrastBorder
+    body.className = "vscode-high-contrast";
+    style.setProperty("--vscode-contrastBorder", "#ff0000");
+    const contrastBorder = getComputedStyle(body).getPropertyValue("--border").trim();
+    return { light, dark, contrastBorder };
+  });
+
+  /* ---------- 排版跟随 VS Code editor.*：settings 消息热更新 ---------- */
+  const customTypography = withSettings({
+    typography: {
+      fontFamily: '"Fira Code", monospace',
+      fontSize: 18,
+      lineHeight: 30,
+      tabSize: 2,
+      wordWrap: false,
+    },
+  });
+  await page.evaluate(
+    (settings) => window.postMessage({ type: "settings", settings }, "*"),
+    customTypography,
+  );
+  await page.waitForTimeout(150);
+  const readTypography = () =>
+    page.evaluate(() => {
+      const rootStyle = document.documentElement.style;
+      const cs = getComputedStyle;
+      const content = document.querySelector(".cm-content");
+      const editor = document.querySelector(".cm-editor");
+      const scroller = document.querySelector(".cm-scroller");
+      const inlineCode = document.querySelector(".cm-md-inline-code");
+      const codeBlock = document.querySelector(".cm-md-codeblock");
+      return {
+        fontFamilyVar: rootStyle.getPropertyValue("--md-font-family"),
+        codeFontVar: rootStyle.getPropertyValue("--md-code-font-family"),
+        fontSizeVar: rootStyle.getPropertyValue("--md-font-size"),
+        lineHeightVar: rootStyle.getPropertyValue("--md-line-height"),
+        tabSizeVar: rootStyle.getPropertyValue("--md-tab-size"),
+        editorFontSize: cs(editor).fontSize,
+        scrollerLineHeight: cs(scroller).lineHeight,
+        scrollerFontFamily: cs(scroller).fontFamily,
+        contentWhiteSpace: cs(content).whiteSpace,
+        contentClass: content.className,
+        tabSizeComputed: cs(content).tabSize,
+        inlineCodeFont: inlineCode ? cs(inlineCode).fontFamily : null,
+        codeBlockFont: codeBlock ? cs(codeBlock).fontFamily : null,
+      };
+    });
+  report.typographyHot = await readTypography();
+
+  // 恢复默认排版（折行重新打开）
+  await page.evaluate(
+    (settings) => window.postMessage({ type: "settings", settings }, "*"),
+    defaultSettings,
+  );
+  await page.waitForTimeout(150);
+  report.typographyReset = await readTypography();
+
   report.page1Errors = errors;
   await page.close();
 }
@@ -264,7 +384,7 @@ const report = {};
   });
   const text = "# 标题\n\n正文一段。\n";
   await page.evaluate(
-    (t) =>
+    ({ t, settings }) =>
       window.postMessage(
         {
           type: "init",
@@ -273,10 +393,11 @@ const report = {};
           resourceBase: location.origin + "/",
           resourceRoot: location.origin + "/",
           dirty: true,
+          settings,
         },
         "*",
       ),
-    text,
+    { t: text, settings: defaultSettings },
   );
   await page.waitForTimeout(300);
   report.restore = await page.evaluate(() => {
@@ -342,6 +463,225 @@ const report = {};
   });
   report.page2Errors = errors;
   await page.close();
+}
+
+/* ================= 页面 3：撤销/重做与远端回放的历史隔离 ================= */
+{
+  const { page, errors } = await newPage();
+  const text = "第一行内容\n";
+  await page.evaluate(
+    ({ text, settings }) =>
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "history.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      ),
+    { text, settings: defaultSettings },
+  );
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.__editor.view.focus());
+
+  await page.keyboard.type("ab");
+  await page.waitForTimeout(650); // 超过 CM 历史分组间隔，分成两次撤销步骤
+  await page.keyboard.type("cd");
+  await page.waitForTimeout(150);
+
+  const hostEdits = () =>
+    page.evaluate(() => window.__hostMessages.filter((m) => m.type === "edit"));
+  const docText = () => page.evaluate(() => window.__editor.view.state.doc.toString());
+
+  const afterTyping = await docText();
+  const editsAfterTyping = (await hostEdits()).length;
+
+  // 宿主下发远端修改（追加“远端”）：不应进入撤销历史、不应回声
+  const remoteText = afterTyping + "远端";
+  await page.evaluate((t) => window.postMessage({ type: "update", text: t }, "*"), remoteText);
+  await page.waitForTimeout(150);
+  const afterRemote = {
+    doc: await docText(),
+    edits: (await hostEdits()).length,
+  };
+
+  // Ctrl+Z：只撤销本地最近一组输入 "cd"，远端追加的“远端”保留，并把反向增量发给宿主
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(150);
+  const afterUndo1 = await docText();
+  const lastUndoEdit = (await hostEdits()).at(-1);
+
+  // 再撤销一组 "ab"
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(150);
+  const afterUndo2 = await docText();
+
+  // Ctrl+Y 重做 "ab"
+  await page.keyboard.press("Control+y");
+  await page.waitForTimeout(150);
+  const afterUndoRedo = await docText();
+
+  // 撤销/重做键不应被转发到宿主工作台（否则会触发 VS Code 原生撤销，与 CM 撤销打架）
+  const preloadForwardedUndoKeys = await page.evaluate(() => window.__preloadForwarded.length);
+
+  // 焦点在工具条按钮（非输入框、非 CM）时按 Ctrl+Z：直接作用于编辑器且不转发到宿主
+  await page.evaluate(() => document.getElementById("btn-outline").focus());
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(150);
+  const afterButtonUndo = await docText();
+  const forwardedAfterButtonUndo = await page.evaluate(() => window.__preloadForwarded.length);
+
+  // 输入框内 Ctrl+Z 保留浏览器原生行为：不转发给宿主、不调用 CM 撤销
+  await page.evaluate(() => {
+    const input = document.getElementById("width-input");
+    input.focus();
+    input.value = "640";
+  });
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(120);
+  const afterInputUndo = await docText();
+  const forwardedAfterInputUndo = await page.evaluate(() => window.__preloadForwarded.length);
+
+  report.webviewHistory = {
+    afterTyping,
+    editsAfterTyping,
+    afterRemote,
+    editsBeforeUndo: afterRemote.edits,
+    afterUndo1,
+    undo1RemovedOnlyLocalGroup:
+      afterUndo1 === "第一行内容\nab远端" && afterUndo1.includes("远端"),
+    undo1EditChanges: lastUndoEdit?.changes,
+    undo1EditText: lastUndoEdit?.text,
+    afterUndo2,
+    afterUndoRedo,
+    preloadForwardedUndoKeys,
+    afterButtonUndo,
+    forwardedAfterButtonUndo,
+    afterInputUndo,
+    forwardedAfterInputUndo,
+    errors,
+  };
+  await page.close();
+}
+
+/* ================= 页面 4：宿主默认设置（无持久化状态时生效） ================= */
+{
+  const { page, errors } = await newPage();
+  const hostDefaults = withSettings({
+    typography: {
+      fontFamily: "'Mock Mono', monospace",
+      fontSize: 15,
+      lineHeight: 0,
+      tabSize: 2,
+      wordWrap: true,
+    },
+    defaultMode: "source",
+    showBlockHandle: false,
+    layout: { widthMode: "fixed", width: 700, align: "left" },
+  });
+  await page.evaluate(
+    ({ settings }) =>
+      window.postMessage(
+        {
+          type: "init",
+          text: "# 标题\n\n正文段落用于悬停手柄\n",
+          fileName: "默认.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      ),
+    { settings: hostDefaults },
+  );
+  await page.waitForTimeout(300);
+
+  const readState = () =>
+    page.evaluate(() => {
+      const wrap = document.getElementById("editor");
+      const wrapRect = wrap.getBoundingClientRect();
+      const contentRect = document.querySelector(".cm-content").getBoundingClientRect();
+      return {
+        mode: window.__editor.mode,
+        sourceActive: document.getElementById("mode-source").classList.contains("active"),
+        liveActive: document.getElementById("mode-live").classList.contains("active"),
+        widthMode: wrap.dataset.widthMode,
+        align: wrap.dataset.align,
+        contentWidth: Math.round(contentRect.width),
+        gapLeft: Math.round(contentRect.left - wrapRect.left),
+        gapRight: Math.round(wrapRect.right - contentRect.right),
+        fontFamilyVar: document.documentElement.style.getPropertyValue("--md-font-family"),
+        tabSizeVar: document.documentElement.style.getPropertyValue("--md-tab-size"),
+        handleHidden: document.getElementById("block-handle").hidden,
+      };
+    });
+
+  const paragraphPoint = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("正文段落"),
+    );
+    const r = line.getBoundingClientRect();
+    return { x: r.left + 40, y: r.top + r.height / 2 };
+  });
+  await page.mouse.move(paragraphPoint.x, paragraphPoint.y);
+  await page.waitForTimeout(120);
+  const handleWhenDisabled = await page.evaluate(
+    () => document.getElementById("block-handle").hidden,
+  );
+
+  const beforeHot = await readState();
+
+  // 宿主热更新：打开块手柄、改默认模式为 live（不应改变当前正在编辑的 source 模式）
+  await page.evaluate(
+    (settings) => window.postMessage({ type: "settings", settings }, "*"),
+    withSettings({ ...hostDefaults, defaultMode: "live", showBlockHandle: true }),
+  );
+  await page.waitForTimeout(120);
+  await page.mouse.move(paragraphPoint.x + 2, paragraphPoint.y + 1);
+  await page.waitForTimeout(120);
+  const afterHot = await readState();
+
+  report.hostDefaults = {
+    beforeHot,
+    handleWhenDisabled,
+    handleVisibleAfterEnable: !afterHot.handleHidden,
+    modeStaysSource: afterHot.mode === "source",
+    errors,
+  };
+  await page.close();
+}
+
+/* ================= 页面 5：独立 Web 跟随系统亮/暗外观 ================= */
+{
+  const readPalette = async (colorScheme) => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, colorScheme });
+    await page.goto(URL, { waitUntil: "networkidle" });
+    await page.waitForTimeout(200);
+    const out = await page.evaluate(() => {
+      const body = getComputedStyle(document.body);
+      const editor = getComputedStyle(document.querySelector(".cm-editor"));
+      const outline = getComputedStyle(document.querySelector(".outline"));
+      return {
+        colorScheme: getComputedStyle(document.documentElement).colorScheme + " / " + body.colorScheme,
+        bodyBg: body.backgroundColor,
+        bodyFg: body.color,
+        editorBg: editor.backgroundColor,
+        outlineBg: outline.backgroundColor,
+        accent: body.getPropertyValue("--accent").trim(),
+      };
+    });
+    await page.close();
+    return out;
+  };
+  report.standaloneTheme = {
+    dark: await readPalette("dark"),
+    light: await readPalette("light"),
+  };
 }
 
 console.log(JSON.stringify(report, null, 2));

@@ -30,6 +30,7 @@ import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { createLivePreview, tableField } from "./live-preview";
 import { markdownKeymap } from "./keymap";
 import type { EditorHost } from "./host";
+import type { EditorTypography } from "./protocol";
 import { editorTheme } from "./theme";
 
 /** 围栏代码块内的语言高亮配色 */
@@ -61,6 +62,9 @@ export function createEditor(opts: CreateEditorOptions) {
   /** Live Preview 插件（含表格 StateField）放在独立 Compartment，切 Source 模式时整块卸载 */
   const previewCompartment = new Compartment();
   const liveExtensions = [createLivePreview(opts.host ?? {}), tableField];
+  /** 折行 / Tab 宽度来自宿主 editor.wordWrap / editor.tabSize，可热更新 */
+  const wrapCompartment = new Compartment();
+  const tabCompartment = new Compartment();
 
   const state = EditorState.create({
     doc: opts.doc,
@@ -73,7 +77,8 @@ export function createEditor(opts: CreateEditorOptions) {
       rectangularSelection(),
       highlightActiveLine(),
       // 长行按内容列宽换行：固定宽度/居中列下不会出现被右边界截断的横向溢出行
-      EditorView.lineWrapping,
+      wrapCompartment.of(EditorView.lineWrapping),
+      tabCompartment.of(EditorState.tabSize.of(4)),
       indentOnInput(),
       bracketMatching(),
 
@@ -126,5 +131,35 @@ export function createEditor(opts: CreateEditorOptions) {
     });
   }
 
-  return { view, setMode, get mode() { return mode; } };
+  /**
+   * 应用宿主排版（VS Code 的 editor.* 配置）：
+   * 字体 / 字号 / 行高通过 CSS 变量作用到编辑区（不影响顶栏与大纲的 UI 字体），
+   * 折行与 Tab 宽度走 Compartment 热重配置，无需重建编辑器。
+   */
+  const DEFAULT_FONT_STACK =
+    '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+  function setTypography(t: EditorTypography) {
+    const fontSize = Number.isFinite(t.fontSize) ? Math.min(40, Math.max(9, t.fontSize)) : 14.5;
+    const tabSize = Number.isFinite(t.tabSize) ? Math.min(12, Math.max(1, Math.round(t.tabSize))) : 4;
+    const family = t.fontFamily.trim() || DEFAULT_FONT_STACK;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty("--md-font-family", family);
+    // VS Code 编辑器字体本身是等宽字体：代码 / 行内代码沿用同一字体；独立模式不设置，回落默认等宽栈
+    if (t.fontFamily.trim()) rootStyle.setProperty("--md-code-font-family", t.fontFamily.trim());
+    else rootStyle.removeProperty("--md-code-font-family");
+    rootStyle.setProperty("--md-font-size", `${fontSize}px`);
+    rootStyle.setProperty(
+      "--md-line-height",
+      t.lineHeight > 0 ? `${Math.round(t.lineHeight)}px` : "1.78",
+    );
+    rootStyle.setProperty("--md-tab-size", String(tabSize));
+    view.dispatch({
+      effects: [
+        wrapCompartment.reconfigure(t.wordWrap ? EditorView.lineWrapping : []),
+        tabCompartment.reconfigure(EditorState.tabSize.of(tabSize)),
+      ],
+    });
+  }
+
+  return { view, setMode, setTypography, get mode() { return mode; } };
 }

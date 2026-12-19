@@ -6,10 +6,13 @@ import path from "node:path";
  * 扩展宿主侧验证：用 mock 的 `vscode` 模块加载构建产物 extension/dist/extension.js，
  * 走一遍 CustomTextEditorProvider 的完整消息协议（ready/init、增量编辑、防回声、
  * 外部修改下发、保存、外链白名单、剪贴板、导出、dirty、dispose）以及 HTML 改写。
+ * 另外覆盖：宿主设置（主题排版 / 默认模式 / 块手柄 / 默认布局）与热更新、命令注册与执行、
+ * 编辑串行队列、失效增量回退、保存等待队列、多编辑器同文档广播、撤销/重做增量回放。
  */
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
 const root = process.cwd();
+const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
 /* ================= mock vscode ================= */
 class Uri {
@@ -66,6 +69,7 @@ class FakeDocument {
     this.uri = uri;
     this.text = text;
     this.isDirty = false;
+    this.languageId = "markdown";
     this.saveCalls = 0;
   }
   getText() {
@@ -85,13 +89,30 @@ class FakeDocument {
   }
   async save() {
     this.saveCalls++;
+    state.savedSnapshots.push(this.text);
     this.isDirty = false;
     return true;
   }
 }
 
+function makeConfig(section) {
+  const prefix = section ? `${section}.` : "";
+  return {
+    get(key, defaultValue) {
+      const full = `${prefix}${key}`;
+      return full in state.settings ? state.settings[full] : defaultValue;
+    },
+    async update(key, value) {
+      const full = `${prefix}${key}`;
+      state.configUpdates.push({ key: full, value });
+      state.settings[full] = value;
+      return true;
+    },
+  };
+}
+
 const state = {
-  listeners: { change: [], tabs: [] },
+  listeners: { change: [], tabs: [], config: [], save: [] },
   registered: null,
   written: [],
   opened: [],
@@ -99,12 +120,33 @@ const state = {
   exportTarget: null,
   dialogCalls: 0,
   doc: null,
+  savedSnapshots: [],
+  configUpdates: [],
+  infoMessages: [],
+  commands: {},
+  executed: [],
+  applyEditMode: null,
+  settings: {
+    "editor.fontFamily": "'Mock Mono', monospace",
+    "editor.fontSize": 15,
+    "editor.lineHeight": 0,
+    "editor.tabSize": 2,
+    "editor.wordWrap": "off",
+    "mdviewer.defaultMode": "source",
+    "mdviewer.showBlockHandle": false,
+    "mdviewer.defaultWidthMode": "fixed",
+    "mdviewer.editorWidth": 720,
+    "mdviewer.editorAlign": "right",
+  },
 };
 
 const workspace = {
   workspaceFolders: [{ uri: Uri.file("/home/louis/proj") }],
   getWorkspaceFolder(uri) {
     return uri.fsPath.startsWith("/home/louis/proj/") ? workspace.workspaceFolders[0] : undefined;
+  },
+  getConfiguration(section) {
+    return makeConfig(section);
   },
   onDidChangeTextDocument(cb) {
     state.listeners.change.push(cb);
@@ -114,7 +156,28 @@ const workspace = {
       },
     };
   },
+  onDidChangeConfiguration(cb) {
+    state.listeners.config.push(cb);
+    return {
+      dispose() {
+        state.listeners.config = state.listeners.config.filter((f) => f !== cb);
+      },
+    };
+  },
+  onDidSaveTextDocument(cb) {
+    state.listeners.save.push(cb);
+    return {
+      dispose() {
+        state.listeners.save = state.listeners.save.filter((f) => f !== cb);
+      },
+    };
+  },
+  // 模拟真实宿主：applyEdit 是异步落盘（有延迟），用来暴露快速连续编辑的竞态
   async applyEdit(edit) {
+    await tick(12);
+    const mode = state.applyEditMode;
+    state.applyEditMode = null;
+    if (mode === "fail-unchanged") return false;
     const doc = state.doc;
     const sorted = [...edit.edits].sort(
       (a, b) => doc.offsetAt(b.range.start) - doc.offsetAt(a.range.start),
@@ -131,7 +194,7 @@ const workspace = {
         contentChanges: edit.edits.map(() => ({})),
       });
     }
-    return true;
+    return mode !== "fail-already-applied";
   },
   fs: {
     async writeFile(uri, data) {
@@ -146,7 +209,24 @@ const vscode = {
   Range,
   WorkspaceEdit,
   TabInputCustom,
+  ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   workspace,
+  commands: {
+    registerCommand(id, cb) {
+      state.commands[id] = cb;
+      return {
+        dispose() {
+          delete state.commands[id];
+        },
+      };
+    },
+    async executeCommand(id, ...args) {
+      state.executed.push({ id, args });
+      if (id === "vscode.openWith") return;
+      const fn = state.commands[id];
+      if (fn) return fn(...args);
+    },
+  },
   env: {
     opened: state.opened,
     clipboard: {
@@ -160,12 +240,18 @@ const vscode = {
     },
   },
   window: {
+    activeTextEditor: undefined,
     registerCustomEditorProvider(viewType, provider, options) {
       state.registered = { viewType, provider, options };
       return { dispose() {} };
     },
+    async showInformationMessage(message) {
+      state.infoMessages.push(message);
+      return undefined;
+    },
     tabGroups: {
       all: [],
+      activeTabGroup: { activeTab: undefined },
       onDidChangeTabs(cb) {
         state.listeners.tabs.push(cb);
         return {
@@ -227,7 +313,15 @@ function makePanel(webview) {
   };
 }
 
-const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+function fireConfigChange(changedKey) {
+  for (const cb of [...state.listeners.config]) {
+    cb({
+      affectsConfiguration(section) {
+        return changedKey === section || changedKey.startsWith(section + ".");
+      },
+    });
+  }
+}
 
 /* ================= 加载构建产物 ================= */
 const origLoad = Module._load;
@@ -250,6 +344,24 @@ const context = {
 };
 ext.activate(context);
 
+report.manifest = (() => {
+  const pkg = JSON.parse(readFileSync(path.join(root, "extension/package.json"), "utf8"));
+  return {
+    name: pkg.name,
+    publisher: pkg.publisher,
+    version: pkg.version,
+    license: pkg.license,
+    icon: pkg.icon,
+    iconExists: existsSync(path.join(root, "extension", pkg.icon || "")),
+    readmeExists: existsSync(path.join(root, "extension/README.md")),
+    licenseFileExists: existsSync(path.join(root, "extension/LICENSE")),
+    viewType: pkg.contributes.customEditors[0].viewType,
+    commands: pkg.contributes.commands.map((c) => c.command),
+    configKeys: Object.keys(pkg.contributes.configuration.properties),
+    explorerMenu: pkg.contributes.menus["explorer/context"].map((m) => m.command),
+  };
+})();
+
 report.registration = {
   viewType: state.registered?.viewType ?? null,
   contributesViewType: JSON.parse(
@@ -257,6 +369,7 @@ report.registration = {
   ).contributes.customEditors[0].viewType,
   retainContext: state.registered?.options?.webviewOptions?.retainContextWhenHidden === true,
   multipleEditors: state.registered?.options?.supportsMultipleEditorsPerDocument === true,
+  registeredCommands: Object.keys(state.commands).sort(),
 };
 
 const doc = new FakeDocument(Uri.file("/home/louis/proj/README.md"), "# 标题\n\n正文\n");
@@ -282,7 +395,7 @@ report.html = {
   ),
 };
 
-/* ---------- ready → init ---------- */
+/* ---------- ready → init（含宿主设置） ---------- */
 webview.emit({ type: "ready" });
 await tick();
 const init = webview.posted.find((m) => m.type === "init");
@@ -293,6 +406,7 @@ report.init = {
   resourceBase: init?.resourceBase,
   resourceRoot: init?.resourceRoot,
   dirty: init?.dirty,
+  settings: init?.settings,
 };
 
 /* ---------- webview 增量编辑 → WorkspaceEdit，且不回传 update ---------- */
@@ -301,12 +415,13 @@ webview.emit({
   changes: [{ from: 0, to: 1, insert: "##" }],
   text: "## 标题\n\n正文\n",
 });
-await tick();
+await tick(40);
 report.editSingle = {
   docText: doc.text,
   applied: doc.text === "## 标题\n\n正文\n",
   dirty: doc.isDirty,
   echoUpdates: webview.posted.filter((m) => m.type === "update").length,
+  dirtyMessages: webview.posted.filter((m) => m.type === "dirty").map((m) => m.dirty),
 };
 
 // 多变更（顶栏格式化会生成多段删除/插入），偏移量均基于变更前的文档
@@ -318,7 +433,7 @@ webview.emit({
   ],
   text: "标题\n\n**正文**\n",
 });
-await tick();
+await tick(40);
 report.editMulti = {
   docText: doc.text,
   applied: doc.text === "标题\n\n**正文**\n",
@@ -326,6 +441,7 @@ report.editMulti = {
 };
 
 /* ---------- 外部修改 → 下发 update ---------- */
+const updatesBeforeExternal = webview.posted.filter((m) => m.type === "update").length;
 doc.text = "标题\n\n**正文**\n外部修改\n";
 doc.isDirty = true;
 for (const cb of [...state.listeners.change]) {
@@ -335,31 +451,205 @@ await tick();
 report.externalUpdate = {
   lastUpdate: webview.posted.filter((m) => m.type === "update").at(-1)?.text,
   matches: webview.posted.filter((m) => m.type === "update").at(-1)?.text === doc.text,
+  newUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeExternal,
+  dirtyLast: webview.posted.filter((m) => m.type === "dirty").at(-1)?.dirty,
 };
 
 /* ---------- 不同步保护：丢弃增量，回发宿主真值 ---------- */
 doc.text = "宿主被别人改了";
 webview.emit({ type: "edit", changes: [{ from: 0, to: 0, insert: "Z" }], text: "Z宿主被别人改了" });
-await tick();
+await tick(40);
 report.desync = {
   docUnchanged: doc.text === "宿主被别人改了",
   resyncSent: webview.posted.filter((m) => m.type === "update").at(-1)?.text === "宿主被别人改了",
 };
 // 重新对齐后再编辑应正常
 webview.emit({ type: "edit", changes: [{ from: 0, to: 0, insert: "Z" }], text: "Z宿主被别人改了" });
-await tick();
+await tick(40);
 report.afterResyncEdit = doc.text;
 
-/* ---------- 保存 ---------- */
-const beforeSave = doc.saveCalls;
-webview.emit({ type: "save" });
-await tick();
-report.save = {
-  saveCalls: doc.saveCalls - beforeSave,
-  status: webview.posted.filter((m) => m.type === "status").at(-1)?.message,
+/* ---------- 失效增量（自称文本与增量结果不一致 / 越界）→ 不应用，回发宿主真值 ---------- */
+const baseForInvalid = doc.text;
+const updatesBeforeInvalid = webview.posted.filter((m) => m.type === "update").length;
+webview.emit({
+  type: "edit",
+  changes: [{ from: 0, to: 0, insert: "Q" }],
+  text: "完全对不上的文本",
+});
+webview.emit({
+  type: "edit",
+  changes: [{ from: 0, to: 999999, insert: "Q" }],
+  text: "越界",
+});
+await tick(80);
+report.invalidEdits = {
+  docUnchanged: doc.text === baseForInvalid,
+  resyncUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeInvalid,
+  lastUpdateMatches: webview.posted.filter((m) => m.type === "update").at(-1)?.text === baseForInvalid,
 };
 
+/* ---------- 串行队列：连续两条增量（第二条基线依赖第一条） ---------- */
+const baseForQueue = doc.text;
+const updatesBeforeQueue = webview.posted.filter((m) => m.type === "update").length;
+webview.emit({
+  type: "edit",
+  changes: [{ from: baseForQueue.length, to: baseForQueue.length, insert: "A" }],
+  text: baseForQueue + "A",
+});
+webview.emit({
+  type: "edit",
+  changes: [{ from: baseForQueue.length + 1, to: baseForQueue.length + 1, insert: "B" }],
+  text: baseForQueue + "AB",
+});
+await tick(80);
+report.queuedEdits = {
+  docText: doc.text,
+  expected: baseForQueue + "AB",
+  applied: doc.text === baseForQueue + "AB",
+  echoUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeQueue,
+};
+
+/* ---------- 保存等待队列：先发编辑再立刻保存，保存快照必须包含未落盘的编辑 ---------- */
+const baseBeforeSave = doc.text;
+const savesBefore = doc.saveCalls;
+webview.emit({
+  type: "edit",
+  changes: [{ from: baseBeforeSave.length, to: baseBeforeSave.length, insert: "C" }],
+  text: baseBeforeSave + "C",
+});
+webview.emit({ type: "save" });
+await tick(80);
+report.save = {
+  saveCalls: doc.saveCalls - savesBefore,
+  savedLatest: state.savedSnapshots.at(-1),
+  includesPendingEdit: state.savedSnapshots.at(-1) === baseBeforeSave + "C",
+  status: webview.posted.filter((m) => m.type === "status").at(-1)?.message,
+  dirtyAfterSave: webview.posted.filter((m) => m.type === "dirty").at(-1)?.dirty,
+};
+
+/* ---------- 撤销/重做：Webview 发出的反向增量同样经队列写回宿主 ---------- */
+const beforeUndo = doc.text;
+const updatesBeforeUndo = webview.posted.filter((m) => m.type === "update").length;
+webview.emit({
+  type: "edit",
+  changes: [{ from: beforeUndo.length, to: beforeUndo.length, insert: "D" }],
+  text: beforeUndo + "D",
+});
+await tick(40);
+const afterD = doc.text;
+// webview 按下 Ctrl+Z：CM 历史生成反向增量（删除末尾 D）并附带最终文本
+webview.emit({
+  type: "edit",
+  changes: [{ from: beforeUndo.length, to: afterD.length, insert: "" }],
+  text: beforeUndo,
+});
+await tick(40);
+const afterUndo = doc.text;
+// webview 按下 Ctrl+Y：重做，重新插入 D
+webview.emit({
+  type: "edit",
+  changes: [{ from: beforeUndo.length, to: beforeUndo.length, insert: "D" }],
+  text: beforeUndo + "D",
+});
+await tick(40);
+report.undoRedo = {
+  afterD,
+  afterUndoMatches: afterUndo === beforeUndo,
+  afterRedoMatches: doc.text === beforeUndo + "D",
+  echoUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeUndo,
+};
+
+/* ---------- applyEdit 失败兜底：静默对齐（不再弹「应用编辑失败」）---------- */
+const beforeFail = doc.text;
+const statusCountBeforeFail = webview.posted.filter((m) => m.type === "status").length;
+const updatesBeforeFail = webview.posted.filter((m) => m.type === "update").length;
+state.applyEditMode = "fail-unchanged";
+webview.emit({
+  type: "edit",
+  changes: [{ from: doc.text.length, to: doc.text.length, insert: "F" }],
+  text: doc.text + "F",
+});
+await tick(60);
+const failUnchanged = {
+  docUnchanged: doc.text === beforeFail,
+  resyncUpdate: webview.posted.filter((m) => m.type === "update").at(-1)?.text === beforeFail,
+  newUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeFail,
+  statusDelta: webview.posted.filter((m) => m.type === "status").length - statusCountBeforeFail,
+};
+// applyEdit 报告失败但宿主文档其实已到达目标文本：静默接受，不再回发 update
+const updatesBeforeAlready = webview.posted.filter((m) => m.type === "update").length;
+state.applyEditMode = "fail-already-applied";
+webview.emit({
+  type: "edit",
+  changes: [{ from: doc.text.length, to: doc.text.length, insert: "G" }],
+  text: doc.text + "G",
+});
+await tick(60);
+const failAlready = {
+  docApplied: doc.text === beforeFail + "G",
+  newUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeAlready,
+  statusDelta: webview.posted.filter((m) => m.type === "status").length - statusCountBeforeFail,
+};
+webview.emit({
+  type: "edit",
+  changes: [{ from: doc.text.length, to: doc.text.length, insert: "H" }],
+  text: doc.text + "H",
+});
+await tick(60);
+report.applyEditFailure = {
+  failUnchanged,
+  failAlready,
+  afterRecover: doc.text,
+};
+
+/* ---------- 宿主原生撤销（外部修改事件）→ webview update 回放 ---------- */
+doc.text = beforeUndo;
+for (const cb of [...state.listeners.change]) {
+  cb({ document: doc, contentChanges: [{ text: "native undo" }] });
+}
+await tick();
+report.nativeUndo = {
+  lastUpdate: webview.posted.filter((m) => m.type === "update").at(-1)?.text,
+  matches: webview.posted.filter((m) => m.type === "update").at(-1)?.text === doc.text,
+};
+
+/* ---------- 设置热更新：editor.* 变更 → settings 消息（排版） ---------- */
+state.settings["editor.fontSize"] = 20;
+state.settings["editor.wordWrap"] = "on";
+state.settings["editor.lineHeight"] = 28;
+state.settings["mdviewer.showBlockHandle"] = true;
+fireConfigChange("editor.fontSize");
+await tick();
+const settingsAfterEditor = webview.posted.filter((m) => m.type === "settings").at(-1)?.settings;
+report.settingsHotUpdate = {
+  fontSize: settingsAfterEditor?.typography.fontSize,
+  wordWrap: settingsAfterEditor?.typography.wordWrap,
+  lineHeight: settingsAfterEditor?.typography.lineHeight,
+  showBlockHandle: settingsAfterEditor?.showBlockHandle,
+  defaultModeUnchanged: settingsAfterEditor?.defaultMode,
+};
+
+// mdviewer.* 变更 → settings 消息（扩展行为）
+state.settings["mdviewer.defaultMode"] = "live";
+state.settings["mdviewer.defaultWidthMode"] = "auto";
+state.settings["mdviewer.editorWidth"] = 900;
+state.settings["mdviewer.editorAlign"] = "center";
+fireConfigChange("mdviewer.defaultMode");
+await tick();
+const settingsAfterViewer = webview.posted.filter((m) => m.type === "settings").at(-1)?.settings;
+report.settingsHotUpdate.viewer = {
+  defaultMode: settingsAfterViewer?.defaultMode,
+  layout: settingsAfterViewer?.layout,
+};
+// 无关配置变更不应发 settings
+const settingsCountBeforeNoise = webview.posted.filter((m) => m.type === "settings").length;
+fireConfigChange("workbench.editorAssociations");
+await tick();
+report.settingsHotUpdate.unrelatedIgnored =
+  webview.posted.filter((m) => m.type === "settings").length === settingsCountBeforeNoise;
+
 /* ---------- dirty 标签页事件 ---------- */
+doc.isDirty = true;
 for (const cb of [...state.listeners.tabs]) {
   cb({
     changed: [{ input: new TabInputCustom(doc.uri), isDirty: true }],
@@ -387,6 +677,37 @@ report.sideEffects = {
   exportStatus: webview.posted.filter((m) => m.type === "status").at(-1)?.message,
 };
 
+/* ---------- 命令：Open with MDViewer / Set as Default / Restore ---------- */
+{
+  const target = Uri.file("/home/louis/proj/docs/guide.md");
+  await state.commands["mdviewer.openWith"](target);
+  report.commandOpenWith = state.executed.at(-1);
+
+  // 无参数且没有活动编辑器 → 提示
+  await state.commands["mdviewer.openWith"]();
+  report.commandOpenWithNoTarget = state.infoMessages.at(-1);
+
+  // 设为默认：保留已有其它关联，只写入 *.md / *.markdown
+  state.settings["workbench.editorAssociations"] = { "*.txt": "default" };
+  await state.commands["mdviewer.setAsDefault"]();
+  report.commandSetDefault = {
+    updated: state.configUpdates.at(-1),
+    message: state.infoMessages.at(-1),
+  };
+
+  // 恢复默认：只移除指向 mdviewer 的关联
+  state.settings["workbench.editorAssociations"] = {
+    "*.txt": "default",
+    "*.md": "mdviewer.markdownEditor",
+    "*.markdown": "mdviewer.markdownEditor",
+  };
+  await state.commands["mdviewer.restoreDefaultEditor"]();
+  report.commandRestoreDefault = {
+    updated: state.configUpdates.at(-1),
+    message: state.infoMessages.at(-1),
+  };
+}
+
 /* ---------- dispose 后不再响应 ---------- */
 panel.dispose();
 const postedBeforeDispose = webview.posted.length;
@@ -398,7 +719,77 @@ webview.emit({ type: "ready" });
 await tick();
 report.dispose = {
   noMorePosts: webview.posted.length === postedBeforeDispose,
-  listenersCleared: state.listeners.change.length === 0 && state.listeners.tabs.length === 0,
+  listenersCleared:
+    state.listeners.change.length === 0 &&
+    state.listeners.tabs.length === 0 &&
+    state.listeners.config.length === 0 &&
+    state.listeners.save.length === 0,
 };
+
+/* ---------- 多编辑器同文档：广播 + 过期基线校验 ---------- */
+{
+  const shared = new FakeDocument(Uri.file("/home/louis/proj/shared.md"), "共享\n");
+  state.doc = shared;
+  const viewA = makeWebview();
+  const viewB = makeWebview();
+  const panelA = makePanel(viewA);
+  const panelB = makePanel(viewB);
+  state.registered.provider.resolveCustomTextEditor(shared, panelA, {});
+  state.registered.provider.resolveCustomTextEditor(shared, panelB, {});
+  viewA.emit({ type: "ready" });
+  viewB.emit({ type: "ready" });
+  await tick();
+  const initA = viewA.posted.find((m) => m.type === "init");
+  const initB = viewB.posted.find((m) => m.type === "init");
+
+  // A 追加 "A" → 宿主文档更新，B 收到 update，A 不收到回声
+  viewA.emit({
+    type: "edit",
+    changes: [{ from: 3, to: 3, insert: "A" }],
+    text: "共享\nA",
+  });
+  await tick(50);
+  const afterA = {
+    doc: shared.text,
+    aUpdates: viewA.posted.filter((m) => m.type === "update").length,
+    bLastUpdate: viewB.posted.filter((m) => m.type === "update").at(-1)?.text,
+  };
+
+  // B 基于新基线追加 "B" → A 收到 update
+  viewB.emit({
+    type: "edit",
+    changes: [{ from: 4, to: 4, insert: "B" }],
+    text: "共享\nAB",
+  });
+  await tick(50);
+  const afterB = {
+    doc: shared.text,
+    bUpdates: viewB.posted.filter((m) => m.type === "update").length,
+    aLastUpdate: viewA.posted.filter((m) => m.type === "update").at(-1)?.text,
+  };
+
+  // B 基于过期基线（"共享\n"）发增量 → 丢弃并让其对齐宿主真值 "共享\nAB"
+  viewB.emit({
+    type: "edit",
+    changes: [{ from: 3, to: 3, insert: "X" }],
+    text: "共享\nX",
+  });
+  await tick(50);
+  const afterStale = {
+    doc: shared.text,
+    bLastUpdate: viewB.posted.filter((m) => m.type === "update").at(-1)?.text,
+  };
+
+  report.multiEditor = {
+    initAOk: initA?.text === "共享\n",
+    initBOk: initB?.text === "共享\n",
+    afterA,
+    afterB,
+    afterStale,
+  };
+
+  panelA.dispose();
+  panelB.dispose();
+}
 
 console.log(JSON.stringify(report, null, 2));

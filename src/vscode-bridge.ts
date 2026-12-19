@@ -6,9 +6,16 @@
  * - 文档同步：本地编辑把 CodeMirror changes 增量发给扩展；宿主侧修改以最小差异回放，
  *   并用 `applyingRemote` 标志避免回声。文档真值始终是纯 Markdown 字符串。
  */
+import { redo, undo } from "@codemirror/commands";
+import { Transaction } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { EditorHost } from "./host";
-import type { HostToWebviewMessage, WebviewEdit, WebviewToHostMessage } from "./protocol";
+import type {
+  EditorSettings,
+  HostToWebviewMessage,
+  WebviewEdit,
+  WebviewToHostMessage,
+} from "./protocol";
 
 export interface VsCodeApi {
   postMessage(message: unknown): void;
@@ -86,6 +93,8 @@ interface PersistedState {
 
 export interface BridgeCallbacks {
   onFileName(name: string): void;
+  /** 宿主排版 / 扩展设置；initial 表示首次（init）下发，之后为配置变更热更新 */
+  onSettings(settings: EditorSettings, initial: boolean): void;
   onDirty(dirty: boolean): void;
   onStatus(message: string): void;
   /** init 已应用（文档、文件名、光标就绪） */
@@ -129,6 +138,9 @@ export class VsCodeBridge {
     this.persisted = raw && typeof raw === "object" ? { ...(raw as PersistedState) } : {};
     window.addEventListener("message", this.onMessage);
     window.addEventListener("keydown", this.onKeydown, true);
+    // 必须在冒泡阶段的 document 上拦截：VS Code webview 预载脚本在 window 冒泡阶段
+    // 把按键转发给宿主，委托到宿主后会把 Ctrl/Cmd+Z 路由到 CustomEditorInput 的撤销栈
+    document.addEventListener("keydown", this.onUndoRedoKeydown);
     api.postMessage({ type: "ready" } satisfies WebviewToHostMessage);
   }
 
@@ -185,6 +197,9 @@ export class VsCodeBridge {
         changes: change,
         ...(selection ? { selection } : {}),
         scrollIntoView: initial,
+        // 宿主回放 / 初始加载不进入编辑器的撤销历史：Ctrl+Z 只撤销本地编辑，
+        // 不会把远端同步 diff 当成一次可撤销操作再推回宿主
+        annotations: Transaction.addToHistory.of(false),
       });
     } finally {
       this.applyingRemote = false;
@@ -199,15 +214,19 @@ export class VsCodeBridge {
         this.initialized = true;
         this.host.setResourceBase(msg.resourceBase, msg.resourceRoot);
         this.callbacks.onFileName(msg.fileName);
-        this.callbacks.onDirty(msg.dirty);
         const first = !this.appliedInit;
         this.appliedInit = true;
+        this.callbacks.onSettings(msg.settings, first);
+        this.callbacks.onDirty(msg.dirty);
         this.applyRemoteText(msg.text, first);
         this.callbacks.onInit();
         break;
       }
       case "update":
         if (this.initialized) this.applyRemoteText(msg.text, false);
+        break;
+      case "settings":
+        this.callbacks.onSettings(msg.settings, false);
         break;
       case "dirty":
         this.callbacks.onDirty(msg.dirty);
@@ -224,5 +243,46 @@ export class VsCodeBridge {
     event.preventDefault();
     event.stopPropagation();
     this.save();
+  };
+
+  /**
+   * 撤销/重做按键只归 webview 自己处理，不冒泡到 window 交给 VS Code：
+   * - VS Code 会把 webview 按键转发给工作台，Ctrl/Cmd+Z 被路由到当前 CustomEditorInput
+   *   的撤销栈（每个 WorkspaceEdit 一步）；与此同时 CodeMirror 已执行本地撤销，
+   *   两个撤销栈同时改文档，增量与回放互相打架 → applyEdit 失败、文本跳变。
+   * - CodeMirror 内的撤销/重做由 CM 历史负责（分组更合理），结果经增量同步回宿主；
+   *   再经宿主 update 回放进入 CM 的历史时 addToHistory 为 false、不会污染撤销栈。
+   * - 搜索框 / 宽度输入等输入框保留浏览器原生撤销；焦点在其它元素时直接作用于编辑器。
+   */
+  private readonly onUndoRedoKeydown = (event: KeyboardEvent): void => {
+    if (event.altKey || !(event.ctrlKey || event.metaKey)) return;
+    const isKeyZ = event.code === "KeyZ" || event.keyCode === 90;
+    const isKeyY = event.code === "KeyY" || event.keyCode === 89;
+    if (!isKeyZ && !isKeyY) return;
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== "function") return;
+
+    const isRedo = event.shiftKey || isKeyY;
+    if (target.closest(".cm-editor")) {
+      // CM 已在 contentDOM 处理过（undo/redo 成功时已 preventDefault）；
+      // 平台未绑定的组合（如 Windows 的 Ctrl+Shift+Z）/ 历史为空时由这里兜底，
+      // 同时阻止浏览器对 contenteditable 的原生编辑撤销
+      event.stopPropagation();
+      if (!event.defaultPrevented) {
+        event.preventDefault();
+        if (isRedo) redo(this.view);
+        else undo(this.view);
+      }
+      return;
+    }
+    if (target.closest("input, textarea, [contenteditable='true']")) {
+      // webview 内输入框：保留浏览器原生撤销/重做，只阻止 VS Code 去撤销整个文档
+      event.stopPropagation();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (isRedo) redo(this.view);
+    else undo(this.view);
   };
 }

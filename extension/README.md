@@ -1,0 +1,37 @@
+# MDViewer Markdown
+
+Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文档真值始终是纯 Markdown，渲染态显示，光标点到哪就露出哪里的源码；强调编辑与点击的流畅度，不追求 Typora 式整块所见即所得。
+
+## 功能
+
+- **Live Preview / 源码模式**：标题、粗体/斜体/删除线、行内代码、链接、图片、引用、分割线、列表、任务列表（可点击勾选）、表格（渲染态 widget）、围栏代码块（按语言高亮 + 语言徽章 + 复制按钮）。
+- **左侧大纲**：按标题层级生成；折叠/展开、当前章节高亮跟随、点击跳转；**拖拽右边缘调整宽度**（160–640px，双击恢复 288px，支持键盘 `←` / `→` / `Home`）。
+- **页面宽度与对齐**：自适应铺满 / 固定宽度（360–2000px）与左 / 中 / 右对齐，作用于整块编辑面；固定宽度超出可用区域时自动收缩，不会被右侧侧边栏遮挡。
+- **跟随 VS Code**：界面配色实时跟随当前主题（亮色 / 暗色 / 高对比）的 `--vscode-*` 变量；字体、字号、行高、Tab 宽度、折行读取 `editor.*`（含 `[markdown]` 语言覆盖）并热更新。
+- **输入手感**：列表 / 任务 / 引用回车自动续写、空项退出、`Tab` / `Shift+Tab` 缩进、`Ctrl/Cmd+B / I / K`、`Ctrl+S` 保存、`Ctrl+F` 搜索、顶栏格式化工具条。
+- **同步与安全**：webview 增量编辑 → `WorkspaceEdit` 串行应用；外部修改（原生撤销、文件重载、其他编辑器）以最小差异回放且不进入撤销历史；支持同一文档多编辑器并排；外链仅允许 `http(s)` / `mailto`。
+
+## 使用
+
+1. 安装：`code --install-extension extension/mdviewer-0.1.0.vsix`（由 `npm run package:extension` 生成）。
+2. 打开方式：
+   - 编辑器右上角「Open With…」选择 **MDViewer Markdown Editor**；
+   - 资源管理器右键 `.md` / `.markdown` → **Open with MDViewer**；
+   - 命令面板 `MDViewer: Open with MDViewer`；
+   - 想把 MDViewer 设为默认：命令面板 `MDViewer: Set as Default Editor for Markdown`（写入用户级 `workbench.editorAssociations`）；恢复用 `MDViewer: Restore VS Code Default Editor for Markdown`。
+
+## 设置
+
+| 设置项 | 默认 | 说明 |
+| --- | --- | --- |
+| `mdviewer.defaultMode` | `live` | 新文档初始视图模式：`live` / `source`（已有持久化状态时以持久化状态为准） |
+| `mdviewer.showBlockHandle` | `true` | 悬停段落时显示左侧块手柄（+ / 拖拽点） |
+| `mdviewer.defaultWidthMode` | `auto` | 新文档默认宽度模式：`auto` / `fixed` |
+| `mdviewer.editorWidth` | `860` | 固定宽度模式下的编辑面宽度（360–2000px） |
+| `mdviewer.editorAlign` | `center` | 固定宽度模式下编辑面的对齐：`left` / `center` / `right` |
+
+排版相关直接沿用 VS Code 配置：`editor.fontFamily`、`editor.fontSize`、`editor.lineHeight`、`editor.tabSize`、`editor.wordWrap`（也可在 `[markdown]` 作用域覆盖）。`editor.wordWrap` 为 `off` 时长行不折行、横向滚动；设为 `on` / `bounded` / `wordWrapColumn` 则启用折行。
+
+## 已知限制 / 后续
+
+完整路线见仓库根目录 `ROADMAP.md`：图片粘贴、公式（KaTeX）、表格增强、锚点链接、首屏瘦身等仍在计划中。
