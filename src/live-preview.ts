@@ -21,6 +21,7 @@ import {
 import { StateField, type EditorSelection, type EditorState, type Extension, type Range } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { copyTextToClipboard, isSafeLink, openExternalLink, type EditorHost } from "./host";
+import { findInlineMathInLine, MathWidget, mathBlocksOf } from "./math";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
@@ -190,6 +191,28 @@ class TaskCheckbox extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+/** 从 [from,to] 中挖掉公式等替换区间，返回剩余的普通文本段（避免 mark 与 replace 重叠） */
+function subtractRanges(
+  from: number,
+  to: number,
+  exclusions: Array<[number, number]>,
+): Array<[number, number]> {
+  let segments: Array<[number, number]> = [[from, to]];
+  for (const [x, y] of exclusions) {
+    const next: Array<[number, number]> = [];
+    for (const [a, b] of segments) {
+      if (y <= a || x >= b) {
+        next.push([a, b]);
+        continue;
+      }
+      if (x > a) next.push([a, Math.min(x, b)]);
+      if (y < b) next.push([Math.max(y, a), b]);
+    }
+    segments = next;
+  }
+  return segments.filter(([a, b]) => b > a);
+}
+
 /** 选区是否与 [from,to] 相交（含空光标落在区间内） */
 function touches(sel: EditorSelection, from: number, to: number): boolean {
   for (const r of sel.ranges) {
@@ -223,6 +246,33 @@ const CONTENT_STYLE: Record<string, string> = {
   Subscript: "cm-md-sub",
   Superscript: "cm-md-sup",
 };
+
+/** 这些语法节点内部的 `$` 不解析为行内公式（代码、URL、HTML） */
+const SKIP_INLINE_MATH = new Set([
+  "FencedCode",
+  "CodeBlock",
+  "InlineCode",
+  "HTMLBlock",
+  "HTMLTag",
+  "URL",
+  "Autolink",
+  "Comment",
+]);
+
+/** 跨过公式边界的容器节点：自身不产生与公式冲突的 mark，需要继续遍历其子节点 */
+const MATH_CONTAINER_NODES = new Set([
+  "Document",
+  "Paragraph",
+  "Blockquote",
+  "BulletList",
+  "OrderedList",
+  "ListItem",
+  "Table",
+  "TableHeader",
+  "TableRow",
+  "TableCell",
+  "Task",
+]);
 
 /** 解析表格语法树：返回行（首行为表头）与每列对齐方式 */
 function parseTable(
@@ -298,8 +348,55 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
   };
 
   const tree = syntaxTree(state);
+  const mathBlocks = mathBlocksOf(state);
 
   for (const { from, to } of view.visibleRanges) {
+    // ---- 数学公式：先收集禁止解析 `$` 的范围（代码/URL/块级公式），再扫描可见行的行内公式 ----
+    const skipMath: Array<[number, number]> = [];
+    tree.iterate({
+      from,
+      to,
+      enter(ref) {
+        if (SKIP_INLINE_MATH.has(ref.name)) {
+          skipMath.push([ref.from, ref.to]);
+          return false;
+        }
+      },
+    });
+    for (const b of mathBlocks) {
+      if (b.from < to && b.to > from) skipMath.push([b.from, b.to]);
+    }
+
+    const mathRanges: Array<[number, number]> = [];
+    const firstLine = doc.lineAt(from).number;
+    const lastLine = doc.lineAt(Math.max(from, to - 1)).number;
+    for (let ln = firstLine; ln <= lastLine; ln++) {
+      const line = doc.line(ln);
+      if (mathBlocks.some((b) => line.from >= b.from && line.from <= b.to)) continue;
+      for (const m of findInlineMathInLine(line.text, line.from, skipMath)) {
+        if (m.from < from || m.from >= to) continue;
+        mathRanges.push([m.from, m.to]);
+        if (!touches(sel, m.from, m.to)) {
+          out.push(
+            Decoration.replace({
+              widget: new MathWidget(m.tex, false, state.sliceDoc(m.from, m.to)),
+            }).range(m.from, m.to),
+          );
+        }
+      }
+    }
+
+    const visibleMath: Array<[number, number]> = [
+      ...mathRanges,
+      ...mathBlocks
+        .filter((b) => b.from < to && b.to > from)
+        .map((b) => [b.from, b.to] as [number, number]),
+    ];
+    const overlapsMath = (a: number, b: number) =>
+      visibleMath.some(([x, y]) => a < y && b > x);
+    const insideMath = (a: number, b: number) =>
+      visibleMath.some(([x, y]) => a >= x && b <= y);
+
     tree.iterate({
       from,
       to,
@@ -308,6 +405,15 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
         const nFrom = ref.from;
         const nTo = ref.to;
         if (nFrom === nTo) return;
+
+        // 公式区间内不生成 markdown 修饰，避免与 replace widget 重叠；
+        // 跨公式边界的强调 / 链接节点仍继续处理，内容样式按公式区间切段
+        if (overlapsMath(nFrom, nTo)) {
+          const isContainer =
+            MATH_CONTAINER_NODES.has(name) || /^(ATXHeading|SetextHeading)[1-6]$/.test(name);
+          if (insideMath(nFrom, nTo)) return false;
+          if (!isContainer && !(name in CONTENT_STYLE)) return false;
+        }
 
         // ---- 图片：非编辑态整段替换为图片 widget（光标进入范围则露出源码）----
         if (name === "Image") {
@@ -478,10 +584,12 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
               }
             }
             if (labelFrom >= 0 && labelTo > labelFrom) {
-              out.push(mark(cls).range(labelFrom, labelTo));
+              for (const [a, b] of subtractRanges(labelFrom, labelTo, visibleMath)) {
+                out.push(mark(cls).range(a, b));
+              }
             }
           } else {
-            // 其余：裁掉首尾标记子节点，只给正文加样式
+            // 其余：裁掉首尾标记子节点，只给正文加样式（公式区间挖空）
             let cFrom = nFrom;
             let cTo = nTo;
             const first = ref.node.firstChild;
@@ -492,7 +600,11 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
             if (last && (INLINE_MARKS.has(last.name) || BLOCK_MARKS.has(last.name))) {
               cTo = last.from;
             }
-            if (cTo > cFrom) out.push(mark(cls).range(cFrom, cTo));
+            if (cTo > cFrom) {
+              for (const [a, b] of subtractRanges(cFrom, cTo, visibleMath)) {
+                out.push(mark(cls).range(a, b));
+              }
+            }
           }
         }
       },
@@ -523,7 +635,7 @@ function emptyCursorKey(state: EditorState): string | null {
     parts.push(`${n.name}:${n.from}-${n.to}`);
     if (n.name === "Document") break;
   }
-  return `${line}|${parts.join(",")}`;
+  return `${line}|${parts.join(",")}${state.doc.lineAt(head).text.includes("$") ? `|h${head}` : ""}`;
 }
 
 export function createLivePreview(host: EditorHost): Extension {

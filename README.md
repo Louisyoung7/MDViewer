@@ -34,6 +34,8 @@ code --install-extension extension/mdviewer-0.1.0.vsix
 src/                 编辑器 webview 前端（Vite + TypeScript，框架无关）
   editor.ts          CodeMirror 状态、排版（字体/折行/Tab）Compartment、Live/Source 切换
   live-preview.ts    Live Preview ViewPlugin、表格 StateField、图片/代码块/任务列表 widget
+  math.ts            KaTeX 公式：行内 `$...$` 扫描、块级 `$$...$$` StateField、失败回退
+  lazy-render.ts     重型渲染基础设施（懒加载 / 缓存 / 过期丢弃 / 失败回退）
   theme.ts           编辑器语义样式（全部走 CSS 变量，跟随 VS Code 主题）
   outline.ts         左侧大纲树（折叠、活跃项二分查找）
   keymap.ts          列表续写 / 缩进 / 快捷键
@@ -62,7 +64,7 @@ node scripts/bench.mjs                # 性能基准（P95）
 
 ## 已知限制
 
-- 公式（KaTeX）、可编辑表格、思维导图、块拖拽重排等尚未实现，见 `ROADMAP.md`。
+- 可编辑表格、思维导图、块拖拽重排等尚未实现，见 `ROADMAP.md`。
 - 首屏仍包含 `@codemirror/language-data` 全量语言解析器（约 644KB 动态 chunk），后续按需拆分。
 
 ## 许可

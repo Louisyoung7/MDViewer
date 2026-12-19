@@ -522,6 +522,63 @@ await page.waitForTimeout(200);
   };
 }
 
+/* ================= 新增：独立 Web 公式渲染（样例 + 点击露源码） ================= */
+{
+  await page.click("#btn-reset");
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const text = v.state.doc.toString();
+    const line = v.state.doc.lineAt(text.indexOf("行内公式"));
+    v.dispatch({ selection: { anchor: line.from }, scrollIntoView: true });
+  });
+  await page.waitForTimeout(1200);
+  const sampleMath = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("行内公式"),
+    );
+    return {
+      inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
+      blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+      inlineWidgets: document.querySelectorAll(".cm-md-math-inline").length,
+      blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+      errors: document.querySelectorAll(".cm-md-math-error").length,
+      lineKeepsCurrency: line?.textContent.includes("$5 和 $10") ?? false,
+      lineKeepsInlineCode: line?.textContent.includes("$x$") ?? false,
+    };
+  });
+
+  // 点击行内公式 → 露出源码
+  const inlineBox = await page.evaluate(() => {
+    const el = document.querySelector(".cm-md-math-inline");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  if (inlineBox) await page.mouse.click(inlineBox.x, inlineBox.y);
+  await page.waitForTimeout(300);
+  const inlineReveal = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.selection.main.head);
+    return {
+      inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
+      lineShowsRaw: line.text.includes("$E = mc^2$") || line.text.includes("$S = \\pi r^2$"),
+      lineNumber: line.number,
+    };
+  });
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.doc.toString().indexOf("行内公式"));
+    v.dispatch({ selection: { anchor: line.from } });
+  });
+  await page.waitForTimeout(300);
+  const inlineRestored = await page.evaluate(() => ({
+    inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
+  }));
+
+  report.standaloneMath = { sampleMath, inlineReveal, inlineRestored, errors };
+}
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");

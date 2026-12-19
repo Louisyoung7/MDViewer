@@ -168,6 +168,52 @@ export const editorTheme = EditorView.theme(
       fontStyle: "italic",
     },
 
+    // ---- 数学公式（KaTeX）----
+    ".cm-md-math": { cursor: "text" },
+    ".cm-md-math-inline": {
+      display: "inline-block",
+      padding: "0 2px",
+      verticalAlign: "baseline",
+      borderRadius: "4px",
+    },
+    ".cm-md-math-block": {
+      display: "block",
+      boxSizing: "border-box",
+      width: "100%",
+      margin: "4px 0 8px",
+      padding: "12px 16px",
+      overflowX: "auto",
+      overflowY: "hidden",
+      borderRadius: "6px",
+      backgroundColor: "var(--code-bg)",
+      textAlign: "center",
+      lineHeight: "1.4",
+    },
+    ".cm-md-math-inline .katex": { fontSize: "1.04em" },
+    ".cm-md-math-block .katex-display": { margin: "0" },
+    ".cm-md-math-loading": {
+      color: "var(--fg-dim)",
+      backgroundColor: "var(--accent-soft)",
+      borderRadius: "4px",
+      padding: "0 4px",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
+      fontSize: "0.9em",
+    },
+    ".cm-md-math-block.cm-md-math-loading": { display: "block", padding: "12px 16px" },
+    ".cm-md-math-error": {
+      color: "var(--fg-dim)",
+      backgroundColor: "var(--accent-soft)",
+      borderRadius: "4px",
+      padding: "0 4px",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
+      fontSize: "0.9em",
+      textDecoration: "underline wavy var(--fg-dim)",
+      textUnderlineOffset: "3px",
+      cursor: "help",
+    },
+
     // ---- 列表标记：无序列表渲染成圆点，有序序号弱化 ----
     ".cm-content .cm-line": { position: "relative" },
     ".cm-md-bullet": {

@@ -879,5 +879,207 @@ const report = {};
   };
 }
 
+/* ================= 页面 7：KaTeX 公式 ================= */
+{
+  const mathDoc = [
+    "# 公式测试",
+    "",
+    "行内 $a^2 + b^2 = c^2$ 和 $E=mc^2$；货币 $5 和 $10；转义 \\$x\\$；行内代码 `$y$`。",
+    "",
+    "$$",
+    "\\frac{1}{2}",
+    "$$",
+    "",
+    "$$x^2$$",
+    "",
+    "错误公式：$\\frac{1}{$ 结束",
+    "",
+    "```",
+    "$z$",
+    "```",
+    "",
+  ].join("\n");
+
+  const { page, errors } = await newPage();
+  await page.evaluate(
+    ({ text, settings }) => {
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "math.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      );
+    },
+    { text: mathDoc, settings: defaultSettings },
+  );
+  await page.waitForTimeout(900);
+
+  const rendered = await page.evaluate(() => {
+    const lineWithText = (needle) =>
+      [...document.querySelectorAll(".cm-line")].find((l) => l.textContent.includes(needle));
+    const line = lineWithText("行内");
+    const errorEls = [...document.querySelectorAll(".cm-md-math-error")];
+    return {
+      inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
+      blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+      inlineWidgets: document.querySelectorAll(".cm-md-math-inline").length,
+      blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+      totalMath: document.querySelectorAll(".cm-md-math").length,
+      lineKatexCount: line?.querySelectorAll(".katex").length ?? 0,
+      lineKeepsCurrency: line?.textContent.includes("$5 和 $10") ?? false,
+      lineKeepsEscaped: line?.textContent.includes("\\$x\\$") ?? false,
+      lineKeepsInlineCode: line?.textContent.includes("$y$") ?? false,
+      fencedKeepsDollar: [...document.querySelectorAll(".cm-line")].some(
+        (l) => l.textContent.trim() === "$z$" && !l.querySelector(".cm-md-math"),
+      ),
+      errors: errorEls.map((el) => ({
+        text: el.textContent,
+        title: el.getAttribute("title"),
+        inline: el.classList.contains("cm-md-math-inline"),
+      })),
+    };
+  });
+
+  // 点击行内公式 → 露出源码；移走光标恢复渲染
+  const inlineBox = await page.evaluate(() => {
+    const el = document.querySelector(".cm-md-math-inline");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  if (inlineBox) await page.mouse.click(inlineBox.x, inlineBox.y);
+  await page.waitForTimeout(250);
+  const afterInlineClick = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.selection.main.head);
+    return {
+      inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
+      activeLine: line.number,
+      lineShowsRaw: line.text.includes("$a^2 + b^2 = c^2$"),
+    };
+  });
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: 1 } });
+  });
+  await page.waitForTimeout(250);
+  const afterLeaveInline = await page.evaluate(() => ({
+    inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
+  }));
+
+  // 点击块级公式 → 露出源码；移走光标恢复渲染
+  const blockBox = await page.evaluate(() => {
+    const el = document.querySelector(".cm-md-math-block");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  if (blockBox) await page.mouse.click(blockBox.x, blockBox.y);
+  await page.waitForTimeout(250);
+  const afterBlockClick = await page.evaluate(() => {
+    const v = window.__editor.view;
+    const line = v.state.doc.lineAt(v.state.selection.main.head);
+    return {
+      blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+      activeLine: line.number,
+      sourceVisible: document.querySelector(".cm-content").innerText.includes("\\frac{1}{2}"),
+    };
+  });
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: 0 } });
+  });
+  await page.waitForTimeout(250);
+  const afterLeaveBlock = await page.evaluate(() => ({
+    blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+  }));
+
+  // 无公式文档首屏不加载 KaTeX；滚动到公式后才懒加载并渲染
+  const lazyPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  const lazyErrors = [];
+  lazyPage.on("pageerror", (e) => lazyErrors.push("PAGEERROR: " + e.message));
+  lazyPage.on("console", (m) => {
+    if (m.type() === "error") lazyErrors.push("CONSOLE: " + m.text());
+  });
+  await lazyPage.addInitScript(() => {
+    window.__hostMessages = [];
+    const api = {
+      postMessage(message) {
+        window.__hostMessages.push(message);
+      },
+      getState() {
+        return undefined;
+      },
+      setState() {},
+    };
+    window.acquireVsCodeApi = () => api;
+  });
+  await lazyPage.goto(URL, { waitUntil: "networkidle" });
+  await lazyPage.waitForTimeout(250);
+  const lazyDoc = "# 懒加载\n\n这里只有普通文本，没有公式。";
+  await lazyPage.evaluate(
+    ({ text, settings }) => {
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "lazy.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      );
+    },
+    { text: lazyDoc, settings: defaultSettings },
+  );
+  await lazyPage.waitForTimeout(400);
+  const lazyBefore = await lazyPage.evaluate(() => ({
+    mathWidgets: document.querySelectorAll(".cm-md-math").length,
+    katexResources: performance
+      .getEntriesByType("resource")
+      .map((e) => e.name)
+      .filter((n) => /katex/i.test(n)),
+  }));
+  // 首次出现公式时才动态加载 KaTeX
+  await lazyPage.evaluate(() => {
+    const v = window.__editor.view;
+    const end = v.state.doc.length;
+    const insert = "\n\n$$\na^2 + b^2 = c^2\n$$\n";
+    v.dispatch({
+      changes: { from: end, insert },
+      selection: { anchor: end + insert.length },
+    });
+  });
+  await lazyPage.waitForTimeout(1000);
+  const lazyAfter = await lazyPage.evaluate(() => ({
+    blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
+    blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
+    katexResources: performance
+      .getEntriesByType("resource")
+      .map((e) => e.name)
+      .filter((n) => /katex/i.test(n)),
+  }));
+
+  report.math = {
+    rendered,
+    afterInlineClick,
+    afterLeaveInline,
+    afterBlockClick,
+    afterLeaveBlock,
+    lazy: { before: lazyBefore, after: lazyAfter, errors: lazyErrors },
+    errors,
+  };
+  await lazyPage.close();
+  await page.close();
+}
+
 console.log(JSON.stringify(report, null, 2));
 await browser.close();

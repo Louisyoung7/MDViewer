@@ -1,0 +1,338 @@
+/**
+ * KaTeX 数学公式渲染
+ *
+ * - 行内 `$...$`：由 Live Preview 的 ViewPlugin 在可见行内扫描并替换为 widget；
+ * - 块级 `$$...$$`：跨行块级替换必须走 StateField（mathField），光标进入露源码；
+ * - KaTeX 的 JS 与 CSS 全部动态 import，首屏不加载公式资源；
+ * - 解析失败回退显示原始源码，不抛异常影响其他块；
+ * - 语法保守：货币 `$5`、空格贴边、转义 `\$`、行内代码 / 代码块 / URL 内的 `$` 都不误判。
+ */
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { StateField, type EditorState, type Range } from "@codemirror/state";
+import { LazyRenderer } from "./lazy-render";
+
+type KatexModule = typeof import("katex");
+
+interface MathInput {
+  tex: string;
+  display: boolean;
+}
+
+/** 懒加载 KaTeX：CSS 与字体随动态 import 一起加载，不影响首屏 */
+const katexRenderer = new LazyRenderer<MathInput, KatexModule>({
+  load: async () => {
+    await import("katex/dist/katex.min.css");
+    const mod = await import("katex");
+    return (mod.default ?? mod) as KatexModule;
+  },
+  key: ({ tex, display }) => `${display ? "B" : "I"}\u0000${tex}`,
+  render: (katex, { tex, display }) =>
+    katex.renderToString(tex, {
+      displayMode: display,
+      throwOnError: true,
+      strict: "ignore",
+      trust: false,
+      output: "htmlAndMathml",
+    }),
+});
+
+/** 把公式渲染进容器：先占位显示原文，成功替换为 KaTeX HTML，失败保留原文并标注 */
+export function renderMathInto(
+  container: HTMLElement,
+  tex: string,
+  display: boolean,
+  raw: string,
+): void {
+  container.classList.add("cm-md-math-loading");
+  container.textContent = raw;
+  void katexRenderer.render({ tex, display }, container, {
+    onSuccess: () => {
+      container.classList.remove("cm-md-math-loading", "cm-md-math-error");
+      container.classList.add("cm-md-math-rendered");
+      container.removeAttribute("title");
+    },
+    onError: (err) => {
+      container.classList.remove("cm-md-math-loading", "cm-md-math-rendered");
+      container.classList.add("cm-md-math-error");
+      container.textContent = raw;
+      container.title = `公式渲染失败：${err instanceof Error ? err.message : String(err)}`;
+    },
+  });
+}
+
+/** 公式 widget：行内是 span，块级是 div（配合 block replace decoration） */
+export class MathWidget extends WidgetType {
+  constructor(
+    readonly tex: string,
+    readonly display: boolean,
+    readonly raw: string,
+  ) {
+    super();
+  }
+  eq(other: MathWidget) {
+    return (
+      other.tex === this.tex && other.display === this.display && other.raw === this.raw
+    );
+  }
+  toDOM() {
+    const el = document.createElement(this.display ? "div" : "span");
+    el.className = this.display
+      ? "cm-md-math cm-md-math-block"
+      : "cm-md-math cm-md-math-inline";
+    renderMathInto(el, this.tex, this.display, this.raw);
+    return el;
+  }
+  /** 允许点击公式把光标放进源码（露出 $...$ / $$...$$） */
+  ignoreEvent() {
+    return false;
+  }
+}
+
+/* ======================= 行内公式解析 ======================= */
+
+export interface InlineMathMatch {
+  from: number;
+  to: number;
+  tex: string;
+}
+
+function isEscaped(text: string, index: number): boolean {
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) slashes++;
+  return slashes % 2 === 1;
+}
+
+/**
+ * 在一行内查找 `$...$`：
+ * - 开头 `$` 后不能是空白；结尾 `$` 前不能是空白，且后面不能紧跟数字（排除 `$5-$10`）
+ * - 转义 `\$`、`$$` 不按行内解析
+ * - 命中 skipRanges（代码、URL、块级公式等文档绝对区间）的 `$` 一律忽略
+ */
+export function findInlineMathInLine(
+  text: string,
+  lineFrom: number,
+  skipRanges: Array<[number, number]>,
+): InlineMathMatch[] {
+  const out: InlineMathMatch[] = [];
+  const inSkip = (docPos: number) => skipRanges.some(([a, b]) => docPos >= a && docPos < b);
+
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "$" || isEscaped(text, i) || inSkip(lineFrom + i)) {
+      i++;
+      continue;
+    }
+    if (text[i + 1] === "$") {
+      // `$$` 交给块级解析（同行 `$$...$$` 若不在行首也不做行内）
+      i += 2;
+      continue;
+    }
+    if (i + 1 >= text.length || /\s/.test(text[i + 1])) {
+      i++;
+      continue;
+    }
+
+    let closer = -1;
+    let j = i + 1;
+    while (j < text.length) {
+      if (inSkip(lineFrom + j)) break;
+      if (text[j] === "$" && !isEscaped(text, j)) {
+        const prev = text[j - 1];
+        const after = text[j + 1];
+        const prevOk = prev !== undefined && !/\s/.test(prev) && prev !== "$";
+        const afterOk = after === undefined || !/[0-9]/.test(after);
+        if (prevOk && afterOk) {
+          closer = j;
+          break;
+        }
+      }
+      j++;
+    }
+    if (closer === -1) {
+      i++;
+      continue;
+    }
+
+    const tex = text.slice(i + 1, closer);
+    if (tex.trim()) {
+      out.push({ from: lineFrom + i, to: lineFrom + closer + 1, tex });
+    }
+    i = closer + 1;
+  }
+  return out;
+}
+
+/* ======================= 块级公式 StateField ======================= */
+
+export interface MathBlock {
+  /** 整行范围：首行行首到末行行尾 */
+  from: number;
+  to: number;
+  tex: string;
+  raw: string;
+}
+
+/** 行级扫描 `$$...$$` 块，跳过围栏 / 缩进代码块；空行会终止未闭合块，避免吞掉后文 */
+function parseMathBlocks(state: EditorState): MathBlock[] {
+  const { doc } = state;
+  const tree = ensureSyntaxTree(state, doc.length, 200) ?? syntaxTree(state);
+  const codeRanges: Array<[number, number]> = [];
+  tree.iterate({
+    enter(ref) {
+      if (ref.name === "FencedCode" || ref.name === "CodeBlock") {
+        codeRanges.push([ref.from, ref.to]);
+        return false;
+      }
+    },
+  });
+  const inCode = (pos: number) => codeRanges.some(([a, b]) => pos >= a && pos < b);
+
+  const blocks: MathBlock[] = [];
+  let n = 1;
+  while (n <= doc.lines) {
+    const line = doc.line(n);
+    const trimmed = line.text.trim();
+    if (!trimmed.startsWith("$$") || inCode(line.from)) {
+      n++;
+      continue;
+    }
+
+    // 单行 `$$...$$`
+    if (
+      trimmed.length > 4 &&
+      trimmed.endsWith("$$") &&
+      !isEscaped(trimmed, trimmed.length - 2) &&
+      trimmed.indexOf("$$", 2) === trimmed.length - 2
+    ) {
+      const tex = trimmed.slice(2, -2).trim();
+      if (tex) {
+        blocks.push({ from: line.from, to: line.to, tex, raw: trimmed });
+        n++;
+        continue;
+      }
+    }
+
+    // 多行 `$$` 开、`$$` 闭
+    let close = -1;
+    for (let m = n + 1; m <= Math.min(doc.lines, n + 400); m++) {
+      const lt = doc.line(m).text.trim();
+      if (lt.endsWith("$$") && !isEscaped(lt, lt.length - 2)) {
+        close = m;
+        break;
+      }
+      if (lt === "") break;
+    }
+    if (close === -1) {
+      n++;
+      continue;
+    }
+
+    const openRest = trimmed.slice(2);
+    const closeLine = doc.line(close);
+    const closeText = closeLine.text.trim();
+    const closeHead = closeText.slice(0, -2);
+    const parts: string[] = [];
+    if (openRest.trim()) parts.push(openRest);
+    for (let m = n + 1; m < close; m++) parts.push(doc.line(m).text);
+    if (closeHead.trim()) parts.push(closeHead);
+    const tex = parts.join("\n").trim();
+    if (tex) {
+      blocks.push({
+        from: line.from,
+        to: closeLine.to,
+        tex,
+        raw: state.sliceDoc(line.from, closeLine.to).trim(),
+      });
+      n = close + 1;
+      continue;
+    }
+    n++;
+  }
+  return blocks;
+}
+
+interface MathState {
+  blocks: MathBlock[];
+  deco: DecorationSet;
+  active: boolean[];
+}
+
+function isBlockActive(block: MathBlock, state: EditorState): boolean {
+  for (const r of state.selection.ranges) {
+    if (r.from <= block.to && r.to >= block.from) return true;
+  }
+  return false;
+}
+
+function computeActive(blocks: MathBlock[], state: EditorState): boolean[] {
+  return blocks.map((b) => isBlockActive(b, state));
+}
+
+function buildMathDeco(blocks: MathBlock[], active: boolean[]): DecorationSet {
+  const out: Range<Decoration>[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    if (active[i]) continue;
+    const b = blocks[i];
+    out.push(
+      Decoration.replace({
+        block: true,
+        widget: new MathWidget(b.tex, true, b.raw),
+      }).range(b.from, b.to),
+    );
+  }
+  return Decoration.set(out, true);
+}
+
+function rebuildMath(blocks: MathBlock[], state: EditorState, active = computeActive(blocks, state)): MathState {
+  return { blocks, deco: buildMathDeco(blocks, active), active };
+}
+
+function sameActive(a: boolean[], b: boolean[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+export const mathField = StateField.define<MathState>({
+  create: (state) => rebuildMath(parseMathBlocks(state), state),
+  update(value, tr) {
+    if (tr.docChanged) {
+      let touched = false;
+      let mayAdd = false;
+      tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        if (value.blocks.some((b) => fromA <= b.to && toA >= b.from)) touched = true;
+        if (toB > fromB) {
+          const text = tr.newDoc.sliceString(fromB, Math.min(toB, fromB + 4000));
+          if (text.includes("$$")) mayAdd = true;
+          const line = tr.newDoc.lineAt(Math.min(fromB, tr.newDoc.length));
+          if (line.text.includes("$$")) mayAdd = true;
+        }
+      });
+      if (touched || mayAdd) return rebuildMath(parseMathBlocks(tr.state), tr.state);
+
+      const blocks = value.blocks
+        .map((b) => ({
+          ...b,
+          from: tr.changes.mapPos(b.from, 1),
+          to: tr.changes.mapPos(b.to, -1),
+        }))
+        .filter((b) => b.to > b.from);
+      const active = computeActive(blocks, tr.state);
+      if (sameActive(active, value.active)) {
+        return { blocks, deco: value.deco.map(tr.changes), active };
+      }
+      return rebuildMath(blocks, tr.state, active);
+    }
+
+    const active = computeActive(value.blocks, tr.state);
+    if (sameActive(active, value.active)) return value;
+    return { blocks: value.blocks, deco: buildMathDeco(value.blocks, active), active };
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+});
+
+/** 供 Live Preview 读取块级公式范围（避免 markdown 行内修饰与块 widget 重叠） */
+export function mathBlocksOf(state: EditorState): MathBlock[] {
+  return state.field(mathField, false)?.blocks ?? [];
+}

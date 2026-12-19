@@ -23,7 +23,8 @@
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.38.6",
     "@lezer/highlight": "^1.2.1",
-    "@lezer/markdown": "^1.4.3"
+    "@lezer/markdown": "^1.4.3",
+    "katex": "^0.19.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
