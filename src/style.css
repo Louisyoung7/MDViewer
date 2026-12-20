@@ -918,7 +918,9 @@ body.resizing-outline .block-handle {
 .cm-md-svg-outer {
   position: relative;
   display: block;
-  margin: 8px 0;
+  /* 块级 widget 用 padding 而非 margin 留白，避免 CodeMirror 高度测量漏掉 margin */
+  margin: 0;
+  padding: 8px 0;
 }
 .cm-md-svg-outer > .cm-md-svg-block {
   margin: 0;

@@ -144,16 +144,33 @@ function isEscapedAt(text: string, index: number): boolean {
   return n % 2 === 1;
 }
 
+/** 行内公式所在的区间：表格拆分 / 转义 / 列定位时，公式内的 `|`（如绝对值）不是分隔符 */
+function inlineMathRanges(text: string): Array<[number, number]> {
+  if (!text.includes("$")) return [];
+  return findInlineMathInLine(text, 0, []).map((m) => [m.from, m.to]);
+}
+
+function inRanges(ranges: Array<[number, number]>, index: number): boolean {
+  return ranges.some(([from, to]) => index >= from && index < to);
+}
+
+/** 判断 index 处的 `|` 是否是表格列分隔符（未转义且不在行内公式内） */
+function isCellSeparatorAt(text: string, index: number, math: Array<[number, number]>): boolean {
+  return text[index] === "|" && !isEscapedAt(text, index) && !inRanges(math, index);
+}
+
 /**
  * 按 GFM 规则把一行表格拆成单元格：
  * - 首尾管道符可省略（`a | b` 与 `| a | b |` 等价）
  * - 转义的 `\|` 不作为分隔符
+ * - 行内公式 `$...$` 内的 `|`（如 `$|x|$`）不作为分隔符
  * - 返回每个单元格的 trim 区间与含两侧空格的原始区间
  */
 function splitTableRow(raw: string, base: number): TableCell[] {
+  const math = inlineMathRanges(raw);
   const bars: number[] = [];
   for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === "|" && !isEscapedAt(raw, i)) bars.push(i);
+    if (isCellSeparatorAt(raw, i, math)) bars.push(i);
   }
   const lead = bars.length > 0 && raw.slice(0, bars[0]).trim() === "";
   const trail = bars.length > 0 && raw.slice(bars[bars.length - 1] + 1).trim() === "";
@@ -315,9 +332,15 @@ function cellAt(state: EditorState, coord: CellCoord) {
   return cell ? { model, cell } : null;
 }
 
-/** 单元格文本里的裸管道符会破坏表格结构，写回时转义 */
+/** 单元格文本里的裸管道符会破坏表格结构，写回时转义；公式内的 `|` 保持原样 */
 function escapeCellText(text: string): string {
-  return text.replace(/\|/g, "\\|");
+  const math = inlineMathRanges(text);
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    if (isCellSeparatorAt(text, i, math)) out += "\\|";
+    else out += text[i];
+  }
+  return out;
 }
 
 /** 提交当前单元格编辑：纯文本写回源码，返回提交的坐标 */
@@ -563,9 +586,10 @@ function cellPosInText(text: string, row: number, col: number): number {
   let base = 0;
   for (let r = 0; r < row && r < lines.length; r++) base += lines[r].length + 1;
   const line = lines[row] ?? "";
+  const math = inlineMathRanges(line);
   let bars = 0;
   for (let i = 0; i < line.length; i++) {
-    if (line[i] !== "|" || (i > 0 && line[i - 1] === "\\")) continue;
+    if (!isCellSeparatorAt(line, i, math)) continue;
     bars++;
     if (bars === col + 2) {
       let p = i + 1;
