@@ -48,7 +48,7 @@ function greet(name: string): string {
 
 ### SVG 图形
 
-图片形式的 SVG 仍按图片加载（浏览器不会执行其中的脚本），点击后源码显示在图片上方并可编辑，图片继续显示：
+引用图片（Markdown 图片与独立 HTML \`<img>\`，包括 SVG 与普通位图）仍按图片加载（浏览器不会执行 SVG 中的脚本），点击后源码显示在图片上方并可编辑，图片继续显示：
 
 ![SVG 图片](/md-demo.svg)
 

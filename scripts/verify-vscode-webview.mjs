@@ -2288,6 +2288,110 @@ const report = {};
   }));
   report.refSvg = { refMdImage, refHtmlImage, refSvgRestored };
 
+  // 引用位图与独立 HTML <img>：点击后源码在上方，图片继续渲染
+  const rasterPng =
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAATElEQVR4nO3PQQkAMAzAwEqsfzObiD2OQSACLnN2v264oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCxy47gvi15gjQ8AAAAABJRU5ErkJggg==";
+  const rasterDoc = [
+    "# Raster 测试",
+    "",
+    `![位图](data:image/png;base64,${rasterPng})`,
+    "",
+    `<img src="data:image/png;base64,${rasterPng}" alt="HTML 位图">`,
+    "",
+    "尾部正文",
+  ].join("\n");
+  await page.evaluate((text) => {
+    const v = window.__editor.view;
+    v.dispatch({
+      changes: { from: 0, to: v.state.doc.length, insert: text },
+      selection: { anchor: 0 },
+    });
+  }, rasterDoc);
+  await page.waitForTimeout(400);
+  const rasterInitial = await page.evaluate(() => ({
+    imageCount: document.querySelectorAll(".cm-md-image").length,
+    belowCount: document.querySelectorAll(".cm-md-image-below").length,
+    loaded: [...document.querySelectorAll(".cm-md-image")].every(
+      (i) => i.naturalWidth === 64 && i.naturalHeight === 32,
+    ),
+  }));
+  const rasterInfo = async (kind) => {
+    await page.evaluate(() => {
+      window.__editor.view.dispatch({ selection: { anchor: 0 } });
+    });
+    await page.waitForTimeout(200);
+    const findPoint = () =>
+      page.evaluate((kind) => {
+        const img = [...document.querySelectorAll(".cm-md-image")].find((i) =>
+          kind === "md" ? i.alt === "位图" : i.alt === "HTML 位图",
+        );
+        if (!img) return null;
+        img.scrollIntoView({ block: "center" });
+        const r = img.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }, kind);
+    await findPoint();
+    await page.waitForTimeout(100);
+    const point = await findPoint();
+    if (!point) return null;
+    await page.mouse.click(point.x, point.y);
+    await page.waitForTimeout(350);
+    return page.evaluate((kind) => {
+      const v = window.__editor.view;
+      const sourceLine = [...document.querySelectorAll(".cm-line")].find((l) =>
+        kind === "md" ? l.textContent.includes("![位图]") : l.textContent.includes("<img"),
+      );
+      const below = document.querySelector(".cm-md-image-below");
+      const img = below?.querySelector("img");
+      const textRectOf = (line) => {
+        if (!line) return null;
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let top = Infinity;
+        let bottom = -Infinity;
+        let found = false;
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (!n.textContent.trim()) continue;
+          if (n.parentElement?.closest(".cm-md-image-wrap")) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const r = range.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          top = Math.min(top, r.top);
+          bottom = Math.max(bottom, r.bottom);
+          found = true;
+        }
+        return found ? { top, bottom } : null;
+      };
+      const textRect = textRectOf(sourceLine);
+      const wrapRect = below?.getBoundingClientRect();
+      return {
+        sourceVisible: !!sourceLine,
+        belowCount: document.querySelectorAll(".cm-md-image-below").length,
+        imageCount: document.querySelectorAll(".cm-md-image").length,
+        imageRendered: (img?.naturalWidth ?? 0) === 64 && (img?.naturalHeight ?? 0) === 32,
+        codeAboveImage: !!textRect && !!wrapRect && textRect.bottom <= wrapRect.top + 1,
+        docUnchanged: v.state.doc.toString().includes("Raster 测试"),
+      };
+    }, kind);
+  };
+  const mdRaster = await rasterInfo("md");
+  const htmlRaster = await rasterInfo("html");
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf("尾部正文") } });
+  });
+  await page.waitForTimeout(350);
+  const rasterRestored = await page.evaluate(() => ({
+    imageCount: document.querySelectorAll(".cm-md-image").length,
+    belowCount: document.querySelectorAll(".cm-md-image-below").length,
+  }));
+  report.refRaster = {
+    initial: rasterInitial,
+    md: mdRaster,
+    html: htmlRaster,
+    restored: rasterRestored,
+  };
+
   report.inlineSvg = {
     initial,
     blocked,
@@ -3764,6 +3868,27 @@ check(
     r.refSvg.refSvgRestored.imageCount === 2 &&
     r.refSvg.refSvgRestored.belowCount === 0,
   JSON.stringify(r.refSvg),
+);
+check(
+  "webview 引用位图与 HTML img 点击显隐",
+  r.refRaster.initial.imageCount === 2 &&
+    r.refRaster.initial.belowCount === 0 &&
+    r.refRaster.initial.loaded &&
+    r.refRaster.md.sourceVisible &&
+    r.refRaster.md.belowCount === 1 &&
+    r.refRaster.md.imageCount === 2 &&
+    r.refRaster.md.imageRendered &&
+    r.refRaster.md.codeAboveImage &&
+    r.refRaster.md.docUnchanged &&
+    r.refRaster.html.sourceVisible &&
+    r.refRaster.html.belowCount === 1 &&
+    r.refRaster.html.imageCount === 2 &&
+    r.refRaster.html.imageRendered &&
+    r.refRaster.html.codeAboveImage &&
+    r.refRaster.html.docUnchanged &&
+    r.refRaster.restored.imageCount === 2 &&
+    r.refRaster.restored.belowCount === 0,
+  JSON.stringify(r.refRaster),
 );
 check(
   "内联 SVG 初始渲染",

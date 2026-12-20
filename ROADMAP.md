@@ -1,7 +1,7 @@
 # MDViewer 后续路线清单
 
 > 基线：`1e4b141`（阶段一 1–3 项、阶段二第 4/5/7/8/9 项、表格增强与 SVG/Mermaid 放大预览窗口均已落地并提交；Live Preview 编辑、VS Code 扩展桥接、主题排版跟随、图片粘贴、KaTeX 公式、锚点导航、代码块细节、内联 SVG、Mermaid 渲染、放大预览窗口、表格可编辑 widget 与行列/对齐命令）
-> 当前进度：阶段一 3/3 完成；阶段二 4/5/6/7/8/9 全部完成（表格增强 M7 + M8 + M9 行/列悬停握柄与解析修复已落地，待提交），阶段三、四、五待做。
+> 当前进度：阶段一 3/3 完成；阶段二 4/5/6/7/8/9 全部完成（表格增强 M7 + M8 + M9、公式边界与引用图片编辑态渲染均已落地并提交），阶段三、四、五待做。
 > 状态：`[ ]` 待做 · `[~]` 进行中 · `[x]` 已完成。按推荐执行顺序排列，每完成一项补上对应验证脚本用例与提交记录。
 
 ---
@@ -56,7 +56,7 @@
   - 实现：新增 `src/lazy-render.ts`（`LazyRenderer`：资源懒加载只加载一次、按 key 缓存 HTML、`invalidate()` 代际丢弃过期结果、失败交给 `onError`，供后续 Mermaid 复用）；`src/math.ts` 用 `import("katex")` + 动态 `import("katex/dist/katex.min.css")` 懒加载（构建拆出独立 `katex-*.js` / `katex-*.css` 与字体资源）；行内 `findInlineMathInLine` 保守规则（开头 `$` 后非空白、结尾 `$` 前非空白且后面不跟数字、跳过转义 `\$` / `$$` / 代码 / URL），块级由 `mathField` StateField 整块扫描 `$$...$$`（跳过围栏/缩进代码块、空行终止未闭合块）并以 block widget 渲染；`live-preview.ts` 在可见行预收集跳过区间、跳过公式区间内的 markdown 修饰避免 decoration 重叠，块级公式点击 widget 或光标进入块内部时源码保留在上方可编辑、块末尾挂块级 widget 在下方继续渲染，移出恢复纯渲染（严格内部选区，文档首尾边界不误激活；点击 widget 时显式把光标落在公式内容行）；行内公式保持原样仅露出源码；解析失败显示原源码 + 波浪下划线 + `title` 错误信息；`emptyCursorKey` 对含 `$` 的行附加光标位置保证进出公式即时刷新
   - 验证：`verify-vscode-webview` 新增页面 7：行内 2 / 块级 2 KaTeX 渲染、错误公式回退且不改文档、货币 `$5 和 $10` / 转义 `\$x\$` / 行内代码 / 围栏代码不误判、点击行内公式露源码且移开恢复、点击块级公式后源码在上方且图形继续渲染、移开恢复、纯文本文档首屏无 KaTeX 资源且首次出现公式后才加载；`verify-ui` 新增 `standaloneMath`（样例公式渲染、行内点击露源码、块级点击上方源码下方渲染与恢复）；`verify-layout / verify-resize / verify-extension` 回归通过，页面 0 报错；两侧 `tsc` 0 错误、`build:all` 通过；另用静态服务验证构建产物动态 CSS/字体正常加载
 
-- [x] **6. 表格增强（分三步）**（M7 + M8 已提交 `1e4b141`，M9 握柄与解析修复待提交）
+- [x] **6. 表格增强（分三步）**（M7 + M8 已提交 `1e4b141`，M9 握柄与解析修复已提交 `245224e`）
   - [x] **第一步**：单元格内联格式（粗体、斜体、行内代码、删除线、链接、行内 `$...$` 公式）在表格 widget 中按样式渲染
   - [x] `Tab / Shift-Tab` 在相邻单元格间跳转并进入源码编辑
   - [x] 表格命令：上方/下方加行、左侧/右侧加列、删行/删列、列对齐（`:---` `:---:` `---:`），接入顶栏按钮与表格 widget 内「⋯」悬浮菜单（源码模式与 Live 模式均可用）
@@ -66,7 +66,7 @@
   - 实现：新增 `src/table.ts`（表格模型解析按未转义 `|` 切分，兼容全空单元格；`renderTableInline` 用 DOM API 渲染受限内联格式并过滤 `javascript:` 等协议、`isSafeExternalUrl` 把控外链，且先用 `findInlineMathInLine` 切出行内公式再解析其它标记（否则 `$T_s=1/R_B$` 的成对下划线会先被 `_..._` 斜体规则吃掉），公式复用 `renderMathInto` 的 KaTeX 懒加载 / 失败回退管线；`tableNavigateCell` 首末格跳出表格；`tableClickHandler` 接管 mousedown，按单元格的 `data-row/data-col` 把光标放进对应源码格（表格 widget 的 `ignoreEvent()` 必须为 `false`，否则 CM 的 `eventBelongsToEditor` 会在处理器之前丢掉事件）；`runTableAction` 的全部命令只做 `view.dispatch`，原生进入撤销历史与增量同步；删表头被拒绝以免破坏 markdown 表格结构）；`live-preview.ts` 的 `TableWidget` 接入内联渲染与工具按钮，`keymap.ts` 的 Tab / Shift-Tab 先走单元格跳转再回退列表缩进，`main.ts` / `index.html` 接入顶栏菜单，`theme.ts` 补充表格内联格式与菜单样式，`sample.ts` 增加表格增强样例
   - 验证：`verify-ui` 的 `tableEnhance` 全绿（strong/em/code/del/link、3 个行内 KaTeX 公式 0 失败、点击单元格就地编辑且表格/公式/按钮保持渲染、Tab 换格与 Shift+Tab 回退、Enter 写回源码、编辑态下直接执行加行命令、源码模式显示 markdown、加行/加列/对齐/删列/删行、撤销）；`verify-vscode-webview` 页面 13 的 7 项 checks 全绿（含 3 个行内公式、就地编辑写回宿主 1 条 edit、宿主回放不回声、`Ctrl+Z` 撤销加列）；`verify-extension / verify-layout / verify-resize` 回归通过，页面 0 报错；两侧 `tsc` 0 错误、`build:all` 通过
   - 基准（本机）：60 行含内联格式的表格整篇写入 5.7ms，选区移动 p50/p95/max = 0.1/0.3/0.4ms，连续 5 次「下方插入行」命令 p50/p95/max = 2.0/5.7/5.7ms，表格常驻渲染无需反复重建，>50 行操作不卡顿
-  - [x] **第三步（M9）**：行/列悬停握柄与专属菜单 + 行列命令解析修复（待提交）
+  - [x] **第三步（M9）**：行/列悬停握柄与专属菜单 + 行列命令解析修复（已提交 `245224e`）
     - 握柄：表头每列上方、每个数据行左侧留出悬停触发区，鼠标移到附近显形六点握柄；点击列握柄打开列菜单（在左边/右边插入一列、删除列、居左/居中/居右，当前对齐高亮）、点击行握柄打开行菜单（在上方/下方插入一行、删除行），无需先把光标放到某行/某格；菜单操作按「表格序号 + 行/列」定位，提交未写回的单元格编辑后依然准确
     - 修复「点插入行/列后现有内容消失」：`parseTableModel` 改为按 GFM 规则拆分单元格（兼容省略首尾管道符、转义 `\|`、全空单元格、紧跟表格的普通文本行），分隔行对齐解析共用同一拆分；渲染层 `parseTable` 复用同一解析避免两边不一致；列增删整表重建时把各行补齐到统一列数，防止畸形行丢内容
     - 单元格进入就地编辑替换 DOM 后，提交 / 取消会重新挂载握柄；顶栏「表格操作」与表格右上角「⋯」的通用菜单保留兜底
@@ -89,11 +89,11 @@
 - [x] **9. SVG 与 Mermaid 渲染（分两块）**
   - **SVG**
     - [x] 图片形式 `![](diagram.svg)` / `<img src="diagram.svg">`：复用现有图片 widget 与 `resourceBase` 解析，验证 VS Code webview（`img-src ${webview.cspSource}`）与独立 Web 相对路径都能显示；加载失败回退替代文字；作为 `<img>` 加载时浏览器天然不执行 SVG 内脚本（`live-preview.ts` 新增单行独立 HTMLBlock `<img>` 解析并复用 `ImageWidget`）
-    - [x] 内联嵌入 `<svg>...</svg>`（Markdown HTML block，及块内单独的 `<svg>` 片段）：新增 `src/svg.ts` 的 `svgField` StateField 扫描 HTMLBlock 与 Paragraph（覆盖多行纯 SVG 块、`<div>` 等块内整行 `<svg>` 片段、单行完整 `<svg>...</svg>` 以及段落中行内片段），非编辑态渲染为 `SvgWidget`；光标/选区进入范围或点击图形时源码保留在图形上方（原编辑区可编辑，图形继续渲染在源码下方；行内片段紧随源码后渲染），移出恢复纯图形；引用的 SVG（Markdown 图片引用与独立 HTML `img`）同样在编辑态保留源码于上方并继续显示图片（普通非 SVG 图片保持原行为）；不改文档真值；编辑源码时图形实时按新源重渲染
+    - [x] 内联嵌入 `<svg>...</svg>`（Markdown HTML block，及块内单独的 `<svg>` 片段）：新增 `src/svg.ts` 的 `svgField` StateField 扫描 HTMLBlock 与 Paragraph（覆盖多行纯 SVG 块、`<div>` 等块内整行 `<svg>` 片段、单行完整 `<svg>...</svg>` 以及段落中行内片段），非编辑态渲染为 `SvgWidget`；光标/选区进入范围或点击图形时源码保留在图形上方（原编辑区可编辑，图形继续渲染在源码下方；行内片段紧随源码后渲染），移出恢复纯图形；所有 Markdown 图片引用与独立 HTML `img`（含 SVG 与普通位图）均在编辑态保留源码于上方并继续显示图片；不改文档真值；编辑源码时图形实时按新源重渲染
     - [x] 安全清洗（内联 SVG 必须走这条）：`sanitizeSvg` 用 `DOMParser("image/svg+xml")` 解析并拒绝 DOCTYPE/ENTITY；检测到 `<script>`、`<foreignObject>`、`iframe/object/embed/form`、SMIL 动画、`on*` 属性、`javascript:`/`vbscript:`/`data:text/html`、外部 `href`/`xlink:href`/`src`（仅允许 `#id` 与 data:image 位图）、外部 `url()`、`@import`、`expression()` 等即整体回退显示原始源码并带 `title`/`data-svg-error` 说明；解析失败同样回退
     - [x] 样式与 ID 隔离：渲染结果放入 Shadow DOM（基础样式 `contain: paint` 防止 fixed 溢出），作者 `<style>` 不污染编辑器 UI，`:root` 映射为 `:host`；`rewriteSvgIds` 为每个实例生成 `md-svg-N-` 前缀，重写 `id`、`url(#id)`（属性与 CSS）、`href/xlink:href="#id"`、`aria-labelledby/describedby` 与 CSS `#id` 选择器，同文档多张 SVG 渐变 / clipPath 互不串用
     - [x] 懒渲染与主题：复用 CodeMirror 视口虚拟化，离开渲染视口的 SVG widget 不创建 DOM / 不解析；`currentColor` 与宿主 CSS 变量可自然继承（`svgColor === textFill` 验证），不强制改作者自带配色
-    - [x] 验收：`sample.ts` 新增 `### SVG 图形` 样例（图片与 HTML `<img>`、渐变 + 文本 + clipPath + 两图同 ID + 含 `<script>`/`onload` 的恶意样例）；`verify-vscode-webview` 新增页面 10：`![]` 与 `<img>` 均加载 640×170、3 个块渲染 + 1 个段落行内 SVG、同 ID 前缀不同且 `fill`/`clip-path` 引用匹配各自渐变、作者 `#id` 选择器与 `:root` 变量生效、`currentColor` 等于宿主 `color`、外层 `.cm-content` 未被作者样式污染、点击后源码可见且位于图形上方、图形保持渲染、文档不变、移开恢复、引用 SVG（Markdown 图片与 HTML `img`）点击后源码在上方且图片仍渲染、修改 `stop-color` 后重渲染为 `#00ffff`、恶意脚本/外链/解析失败 3 例均回退源码且 `window.__svgXss` 为空；`verify-ui` 新增 `standaloneSvg`；`verify-layout / verify-resize / verify-extension` 回归通过，页面 0 报错；两侧 `tsc` 0 错误、`build:all` 通过（主 chunk 666KB → 681KB）
+    - [x] 验收：`sample.ts` 新增 `### SVG 图形` 样例（图片与 HTML `<img>`、渐变 + 文本 + clipPath + 两图同 ID + 含 `<script>`/`onload` 的恶意样例）；`verify-vscode-webview` 新增页面 10：`![]` 与 `<img>` 均加载 640×170、3 个块渲染 + 1 个段落行内 SVG、同 ID 前缀不同且 `fill`/`clip-path` 引用匹配各自渐变、作者 `#id` 选择器与 `:root` 变量生效、`currentColor` 等于宿主 `color`、外层 `.cm-content` 未被作者样式污染、点击后源码可见且位于图形上方、图形保持渲染、文档不变、移开恢复、引用 SVG（Markdown 图片与 HTML `img`）点击后源码在上方且图片仍渲染、所有 Markdown 引用图片（含普通位图）与独立 HTML `<img>` 点击后源码在上方且继续渲染（`refRaster`）、修改 `stop-color` 后重渲染为 `#00ffff`、恶意脚本/外链/解析失败 3 例均回退源码且 `window.__svgXss` 为空；`verify-ui` 新增 `standaloneSvg` 与 `standaloneImageBelow`（位图与独立 HTML `<img>` 点击源码在上、图片在下继续渲染、点击下方图片保持编辑态、移开恢复）；`verify-layout / verify-resize / verify-extension` 回归通过，页面 0 报错；两侧 `tsc` 0 错误、`build:all` 通过（主 chunk 666KB → 681KB）
   - **Mermaid**
     - [x] ```` ```mermaid ```` 代码块在非编辑态渲染为图 widget（渲染结果是 SVG，复用上面的清洗与插入管线），光标进入或点击图形时源码保留在上方可编辑、图形继续渲染在源码下方（与内联 SVG / 块级公式一致），离开后按新源码重新渲染
     - [x] 按需懒加载 mermaid：单独打包为动态 chunk，文档首次出现 mermaid 块才加载，不拖慢首屏；验证 VS Code webview CSP（`script-src ${webview.cspSource}`）下动态 `import()` 可用，不可用时回退代码高亮
@@ -183,7 +183,9 @@
 - `8a194fc` 第 9 项 Mermaid：懒加载、缓存、主题跟随、错误回退，编辑态源码在上图形在下
 - `366853d` 第 9 项放大预览窗口：SVG / Mermaid / 引用 SVG 图片独立模态窗口（缩放、平移、适应窗口）
 - `1e4b141` 第 6 项表格增强 M7 + M8：常驻可编辑表格 widget / 单元格就地编辑 / 内联格式与公式 / Tab 导航 / 行列对齐命令与菜单
-- 待提交：第 6 项 M9（行/列悬停握柄与专属菜单、无首尾管道符与紧跟文本行的表格解析修复、三套验证更新）；工作区另有 `src/math.ts` 公式解析改动（引用块公式 / 行内闭合 / 空行容忍）未提交
+- `245224e` 第 6 项 M9：表格行/列悬停握柄与专属菜单、无首尾管道符与紧跟文本行表格解析修复
+- `8179653` / `485a8b1` / `995d09e` 工程化收尾（Biome/Vitest/E2E 断言、CI 与发布流程）、断言兼容调整与 README 重写
+- 引用图片编辑态：所有 Markdown 引用图片（含普通位图）与独立 HTML `<img>` 和 SVG / 多行公式一样，源码在上、渲染在下（独占一行）；混排图片紧跟源码之后
 - 下一项：阶段三第 10 项「设置面板」
 
 ## 完成定义（每项通用）

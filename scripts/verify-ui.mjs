@@ -1255,6 +1255,136 @@ await page.waitForTimeout(200);
   await page.waitForTimeout(200);
 }
 
+/* ================= 新增：独立 Web 引用位图与独立 HTML <img> 点击显隐 ================= */
+{
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAATElEQVR4nO3PQQkAMAzAwEqsfzObiD2OQSACLnN2v264oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCxy47gvi15gjQ8AAAAABJRU5ErkJggg==";
+  const dataUri = `data:image/png;base64,${pngBase64}`;
+  const rasterDoc = [
+    "# Raster 测试",
+    "",
+    `![位图](${dataUri})`,
+    "",
+    `<img src="${dataUri}" alt="HTML 位图">`,
+    "",
+    "尾部正文",
+  ].join("\n");
+  await page.evaluate((text) => {
+    const v = window.__editor.view;
+    v.dispatch({
+      changes: { from: 0, to: v.state.doc.length, insert: text },
+      selection: { anchor: 0 },
+    });
+  }, rasterDoc);
+  await page.waitForTimeout(300);
+  const initial = await page.evaluate(() => ({
+    imageCount: document.querySelectorAll(".cm-md-image").length,
+    belowCount: document.querySelectorAll(".cm-md-image-below").length,
+    loaded: [...document.querySelectorAll(".cm-md-image")].every(
+      (i) => i.naturalWidth === 64 && i.naturalHeight === 32,
+    ),
+  }));
+  const inspectImageClick = async (kind) => {
+    await page.evaluate(() => {
+      window.__editor.view.dispatch({ selection: { anchor: 0 } });
+    });
+    await page.waitForTimeout(200);
+    const clickPoint = await page.evaluate((kind) => {
+      const img = [...document.querySelectorAll(".cm-md-image")].find((i) =>
+        kind === "md" ? i.alt === "位图" : i.alt === "HTML 位图",
+      );
+      if (!img) return null;
+      img.scrollIntoView({ block: "center" });
+      const r = img.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, kind);
+    if (!clickPoint) return null;
+    await page.waitForTimeout(100);
+    const freshPoint = await page.evaluate((kind) => {
+      const img = [...document.querySelectorAll(".cm-md-image")].find((i) =>
+        kind === "md" ? i.alt === "位图" : i.alt === "HTML 位图",
+      );
+      if (!img) return null;
+      const r = img.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, kind);
+    await page.mouse.click(freshPoint.x, freshPoint.y);
+    await page.waitForTimeout(350);
+    return page.evaluate((kind) => {
+      const sourceLine = [...document.querySelectorAll(".cm-line")].find((l) =>
+        kind === "md" ? l.textContent.includes("![位图]") : l.textContent.includes("<img"),
+      );
+      const below = document.querySelector(".cm-md-image-below");
+      const img = below?.querySelector("img");
+      const textRectOf = (line) => {
+        if (!line) return null;
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let top = Infinity;
+        let bottom = -Infinity;
+        let found = false;
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (!n.textContent.trim()) continue;
+          if (n.parentElement?.closest(".cm-md-image-wrap")) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const r = range.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          top = Math.min(top, r.top);
+          bottom = Math.max(bottom, r.bottom);
+          found = true;
+        }
+        return found ? { top, bottom } : null;
+      };
+      const textRect = textRectOf(sourceLine);
+      const wrapRect = below?.getBoundingClientRect();
+      return {
+        sourceVisible: !!sourceLine,
+        belowCount: document.querySelectorAll(".cm-md-image-below").length,
+        imageCount: document.querySelectorAll(".cm-md-image").length,
+        imageRendered: (img?.naturalWidth ?? 0) === 64 && (img?.naturalHeight ?? 0) === 32,
+        codeAboveImage: !!textRect && !!wrapRect && textRect.bottom <= wrapRect.top + 1,
+        docUnchanged: window.__editor.view.state.doc.toString().includes("Raster 测试"),
+      };
+    }, kind);
+  };
+  const mdImage = await inspectImageClick("md");
+  // 点击下方继续渲染的位图，应保持编辑态
+  const belowRect = await page.evaluate(() => {
+    const img = document.querySelector(".cm-md-image-below img");
+    if (!img) return null;
+    const r = img.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  if (belowRect) await page.mouse.click(belowRect.x, belowRect.y);
+  await page.waitForTimeout(250);
+  const afterBelowClick = await page.evaluate(() => ({
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("![位图]"),
+    ),
+    belowCount: document.querySelectorAll(".cm-md-image-below").length,
+  }));
+  const htmlImage = await inspectImageClick("html");
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf("尾部正文") } });
+  });
+  await page.waitForTimeout(300);
+  const restored = await page.evaluate(() => ({
+    imageCount: document.querySelectorAll(".cm-md-image").length,
+    belowCount: document.querySelectorAll(".cm-md-image-below").length,
+  }));
+  report.standaloneImageBelow = {
+    initial,
+    mdImage,
+    afterBelowClick,
+    htmlImage,
+    restored,
+  };
+  await page.click("#btn-reset");
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.waitForTimeout(200);
+}
+
 /* ================= 新增：独立 Web Mermaid 渲染与主题切换 ================= */
 {
   await page.setViewportSize({ width: 1360, height: 1500 });
@@ -1893,6 +2023,29 @@ check(
   "独立 Web SVG 无报错",
   r.standaloneSvg.errors.length === 0,
   r.standaloneSvg.errors.join("\n"),
+);
+check(
+  "独立 Web 引用位图与 HTML img 点击显隐",
+  r.standaloneImageBelow.initial.imageCount === 2 &&
+    r.standaloneImageBelow.initial.belowCount === 0 &&
+    r.standaloneImageBelow.initial.loaded &&
+    r.standaloneImageBelow.mdImage.sourceVisible &&
+    r.standaloneImageBelow.mdImage.belowCount === 1 &&
+    r.standaloneImageBelow.mdImage.imageCount === 2 &&
+    r.standaloneImageBelow.mdImage.imageRendered &&
+    r.standaloneImageBelow.mdImage.codeAboveImage &&
+    r.standaloneImageBelow.mdImage.docUnchanged &&
+    r.standaloneImageBelow.afterBelowClick.sourceVisible &&
+    r.standaloneImageBelow.afterBelowClick.belowCount === 1 &&
+    r.standaloneImageBelow.htmlImage.sourceVisible &&
+    r.standaloneImageBelow.htmlImage.belowCount === 1 &&
+    r.standaloneImageBelow.htmlImage.imageCount === 2 &&
+    r.standaloneImageBelow.htmlImage.imageRendered &&
+    r.standaloneImageBelow.htmlImage.codeAboveImage &&
+    r.standaloneImageBelow.htmlImage.docUnchanged &&
+    r.standaloneImageBelow.restored.imageCount === 2 &&
+    r.standaloneImageBelow.restored.belowCount === 0,
+  JSON.stringify(r.standaloneImageBelow),
 );
 
 // 独立 Web：Mermaid

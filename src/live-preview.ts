@@ -91,7 +91,7 @@ function isSvgImageSource(...sources: string[]): boolean {
 }
 
 /**
- * 激活态下的引用 SVG：源码保持可见可编辑，同时继续显示图片。
+ * 激活态下的引用图片：源码保持可见可编辑，同时继续显示图片。
  * 引用独占一行时给 widget 加下方块级样式（源码在上、图片在下）；
  * 混排在文字中时图片紧跟引用语法之后。
  * 注意：ViewPlugin 不允许 block widget，因此这里用 inline widget + CSS block 样式实现。
@@ -619,7 +619,7 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
                       widget: new ImageWidget(tag.alt, src, tag.title),
                     }).range(nFrom, nTo),
                   );
-                } else if (isSvgImageSource(tag.src, src)) {
+                } else {
                   out.push(activeImageDecoration(doc, nFrom, nTo, tag.alt, src, tag.title));
                 }
               }
@@ -643,10 +643,8 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
                 );
                 return false;
               }
-              // 引用的 SVG：编辑态源码保留，图片继续显示在源码下方 / 后方
-              if (isSvgImageSource(info.src, src)) {
-                out.push(activeImageDecoration(doc, nFrom, nTo, info.alt, src, info.title));
-              }
+              // 编辑态：源码保留，图片继续显示在源码下方 / 后方
+              out.push(activeImageDecoration(doc, nFrom, nTo, info.alt, src, info.title));
             }
           }
           // 编辑态：继续遍历子节点（标记不会被隐藏），展示源码供修改
