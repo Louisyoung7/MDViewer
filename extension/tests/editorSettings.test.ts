@@ -68,7 +68,7 @@ describe("readEditorSettings", () => {
       typography: {
         fontFamily: "Fira Code",
         fontSize: 18,
-        lineHeight: 1.6,
+        lineHeight: 29,
         tabSize: 12,
         wordWrap: true,
       },
@@ -77,6 +77,26 @@ describe("readEditorSettings", () => {
       codeLineNumbers: true,
       layout: { widthMode: "fixed", width: 2000, align: "right" },
     });
+  });
+
+  it("lineHeight 按 VS Code 语义换算：倍数、像素与下限", () => {
+    // TRAE 默认：fontSize 13 + lineHeight 1.73 → 22px
+    mocks.values.editor = { fontSize: 13, lineHeight: 1.73 };
+    expect(readEditorSettings(document).typography.lineHeight).toBe(22);
+    // ≥8 视为像素
+    mocks.values.editor = { fontSize: 13, lineHeight: 28 };
+    expect(readEditorSettings(document).typography.lineHeight).toBe(28);
+    // 过小倍数钳制到 8px 下限
+    mocks.values.editor = { fontSize: 13, lineHeight: 0.2 };
+    expect(readEditorSettings(document).typography.lineHeight).toBe(8);
+    // 0 保持自动；非法/负值回退为 0
+    mocks.values.editor = { fontSize: 13, lineHeight: 0 };
+    expect(readEditorSettings(document).typography.lineHeight).toBe(0);
+    mocks.values.editor = { fontSize: 13, lineHeight: -1 };
+    expect(readEditorSettings(document).typography.lineHeight).toBe(0);
+    // 超过上限钳制到 150px
+    mocks.values.editor = { fontSize: 13, lineHeight: 999 };
+    expect(readEditorSettings(document).typography.lineHeight).toBe(150);
   });
 
   it("非法枚举与 NaN 数值回退到默认", () => {

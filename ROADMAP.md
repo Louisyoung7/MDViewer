@@ -11,7 +11,7 @@
 - [x] **1. 主题与排版跟随 VS Code**
   - [x] webview 界面颜色改为语义 CSS 变量（`style.css` 的 `--bg` / `--panel` / `--fg` / `--accent` …），在 `body.vscode-dark / vscode-light / vscode-high-contrast*` 下映射到 `--vscode-*` 宿主变量；`theme.ts` 里所有硬编码色值已清除
   - [x] 亮色 / 暗色 / 高对比主题切换时实时生效（纯 CSS 变量，不刷新、不需消息）
-  - [x] 从 `editor.*` 配置（含 `[markdown]` 语言覆盖）读取并下发：`fontFamily`、`fontSize`、`lineHeight`、`tabSize`、`wordWrap`；`onDidChangeConfiguration` 热更新，通过 CSS 变量 `--md-font-*` + Compartment 重配置折行/Tab
+  - [x] 从 `editor.*` 配置（含 `[markdown]` 语言覆盖）读取并下发：`fontFamily`、`fontSize`、`lineHeight`、`tabSize`、`wordWrap`；`onDidChangeConfiguration` 热更新，通过 CSS 变量 `--md-font-*` + Compartment 重配置折行/Tab；`lineHeight` 按 VS Code 语义换算（0 自动、<8 为字号倍数、≥8 为像素，结果取整并钳制到 8–150px，修复 TRAE 默认 1.73 被误当 2px 导致正文行高塌陷）
   - [x] 独立 Web 模式跟随 `prefers-color-scheme`（One Dark Pro 暗色 / One Light 风格亮色），保留原暗色为深色默认
   - [x] 验收：`verify-vscode-webview.mjs` 覆盖主题变量切换、排版热更新与恢复、独立 Web 亮/暗色板；`verify-ui / verify-layout / verify-resize` 通过
   - 注意：`editor.wordWrap` 为 `off`（VS Code 默认）时不折行、横向滚动；设为 `on` / `bounded` / `wordWrapColumn` 启用折行。`editor.fontFamily` 会同时作用于正文与代码字体

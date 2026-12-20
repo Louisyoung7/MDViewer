@@ -15,7 +15,7 @@ export interface WebviewEdit {
 export interface EditorTypography {
   fontFamily: string;
   fontSize: number;
-  /** 0 表示使用默认行高 */
+  /** 0 表示使用默认行高；>0 表示已换算好的像素值（由宿主侧按 VS Code 语义换算） */
   lineHeight: number;
   tabSize: number;
   wordWrap: boolean;

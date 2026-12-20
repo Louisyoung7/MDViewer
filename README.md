@@ -276,7 +276,7 @@ npm run dev                 # http://127.0.0.1:5173
 | `mdviewer.imageSaveDir`    | `assets` | 粘贴 / 拖入图片保存目录（相对当前文档）；留空同目录，支持多级目录    |
 | `mdviewer.codeLineNumbers` | `false`  | 代码块是否默认显示行号，可被围栏 `linenos` / `nolinenos` 覆盖        |
 
-排版相关沿用 VS Code 配置：`editor.fontFamily`、`editor.fontSize`、`editor.lineHeight`、`editor.tabSize`、`editor.wordWrap`（可在 `[markdown]` 作用域覆盖）。`editor.wordWrap` 为 `off` 时长行不折行、横向滚动；设为 `on` / `bounded` / `wordWrapColumn` 时启用折行。
+排版相关沿用 VS Code 配置：`editor.fontFamily`、`editor.fontSize`、`editor.lineHeight`、`editor.tabSize`、`editor.wordWrap`（可在 `[markdown]` 作用域覆盖）。`editor.wordWrap` 为 `off` 时长行不折行、横向滚动；设为 `on` / `bounded` / `wordWrapColumn` 时启用折行。`editor.lineHeight` 遵循 VS Code 语义：`0` 自动，小于 `8` 视为字号倍数，大于等于 `8` 视为像素值（下限 `8px`）。
 
 ---
 

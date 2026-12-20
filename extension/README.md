@@ -39,7 +39,7 @@ Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文�
 | `mdviewer.imageSaveDir` | `assets` | 粘贴 / 拖入图片的保存目录（相对当前 Markdown 文件所在目录）；默认同级 `assets/`，留空表示同目录，支持多级如 `assets/images` |
 | `mdviewer.codeLineNumbers` | `false` | 代码块是否默认显示行号；单个代码块可用围栏语言后的 `linenos` / `nolinenos` 覆盖（也可通过语言徽章菜单切换） |
 
-排版相关直接沿用 VS Code 配置：`editor.fontFamily`、`editor.fontSize`、`editor.lineHeight`、`editor.tabSize`、`editor.wordWrap`（也可在 `[markdown]` 作用域覆盖）。`editor.wordWrap` 为 `off` 时长行不折行、横向滚动；设为 `on` / `bounded` / `wordWrapColumn` 则启用折行。
+排版相关直接沿用 VS Code 配置：`editor.fontFamily`、`editor.fontSize`、`editor.lineHeight`、`editor.tabSize`、`editor.wordWrap`（也可在 `[markdown]` 作用域覆盖）。`editor.wordWrap` 为 `off` 时长行不折行、横向滚动；设为 `on` / `bounded` / `wordWrapColumn` 则启用折行。`editor.lineHeight` 遵循 VS Code 语义：`0` 自动，小于 `8` 视为字号倍数，大于等于 `8` 视为像素值（下限 `8px`）。
 
 ## 已知限制 / 后续
 
