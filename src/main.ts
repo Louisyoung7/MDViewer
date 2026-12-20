@@ -15,6 +15,12 @@ import {
 import { attachImagePaste } from "./image-paste";
 import { getMermaidRenderStats, resetMermaidRenderStats } from "./mermaid";
 import { extractHeadings, Outline } from "./outline";
+import {
+  attachPageZoom,
+  clampPageZoom,
+  DEFAULT_PAGE_ZOOM,
+  type PageZoomController,
+} from "./page-zoom";
 import type { EditorSettings } from "./protocol";
 import { SAMPLE, stressDoc } from "./sample";
 import { commitActiveTableCell, configureTableCommands, openTableMenu } from "./table";
@@ -585,6 +591,58 @@ widthInput.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !layoutMenu.hidden) layoutMenu.hidden = true;
 });
+
+/* ---------------- 渲染页面缩放（Ctrl/Cmd + 滚轮） ---------------- */
+const PAGE_ZOOM_STORAGE_KEY = "mdviewer.pageZoom";
+
+function readSavedPageZoom(): number {
+  let raw: unknown;
+  if (vscodeApi) {
+    const state = vscodeApi.getState();
+    raw =
+      state && typeof state === "object" ? (state as { pageZoom?: unknown }).pageZoom : undefined;
+  } else {
+    try {
+      raw = localStorage.getItem(PAGE_ZOOM_STORAGE_KEY);
+    } catch {
+      raw = undefined;
+    }
+  }
+  const value = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? clampPageZoom(value)
+    : DEFAULT_PAGE_ZOOM;
+}
+
+function savePageZoom(zoom: number) {
+  if (vscodeApi) {
+    if (bridge) bridge.setPersistedState({ pageZoom: zoom });
+    else {
+      const state = vscodeApi.getState();
+      vscodeApi.setState({
+        ...(state && typeof state === "object" ? state : {}),
+        pageZoom: zoom,
+      });
+    }
+    return;
+  }
+  try {
+    localStorage.setItem(PAGE_ZOOM_STORAGE_KEY, String(zoom));
+  } catch {
+    /* 隐私模式等不可写场景：仅本次会话生效 */
+  }
+}
+
+const pageZoom: PageZoomController = attachPageZoom({
+  container: editorWrap,
+  scroller: view.scrollDOM,
+  initial: readSavedPageZoom(),
+  onZoomChange: (zoom) => {
+    savePageZoom(zoom);
+    showToast(`页面缩放 ${Math.round(zoom * 100)}%`);
+  },
+});
+(window as unknown as { __pageZoom: PageZoomController }).__pageZoom = pageZoom;
 
 document.getElementById("btn-reset")!.addEventListener("click", () => resetToSample());
 document.getElementById("btn-open")!.addEventListener("click", () => fileManager?.requestOpen());

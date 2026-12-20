@@ -696,6 +696,7 @@ body.resizing-outline .block-handle {
 
 .cm-editor {
   position: relative;
+  zoom: var(--md-page-zoom, 1);
 }
 .cm-editor.drop-target::after {
   content: "松开以打开 Markdown 文件";

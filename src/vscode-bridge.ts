@@ -145,6 +145,7 @@ interface PersistedState {
   editorWidthMode?: "auto" | "fixed";
   editorWidth?: number;
   editorAlign?: "left" | "center" | "right";
+  pageZoom?: number;
 }
 
 export interface BridgeCallbacks {
