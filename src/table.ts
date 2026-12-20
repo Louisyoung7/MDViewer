@@ -997,7 +997,8 @@ export function openTableMenu(
     btn.appendChild(document.createTextNode(entry.label));
     el.appendChild(btn);
   }
-  view.dom.appendChild(el);
+  // 挂到 body（不在缩放变换容器内），固定定位按视口坐标计算，缩放时也不会偏移或缩小
+  document.body.appendChild(el);
 
   const size = el.getBoundingClientRect();
   const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - size.width - 8));

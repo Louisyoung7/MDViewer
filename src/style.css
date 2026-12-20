@@ -709,7 +709,16 @@ body.resizing-outline .block-handle {
 
 .cm-editor {
   position: relative;
-  zoom: var(--md-page-zoom, 1);
+}
+/*
+ * 页面缩放：transform 只缩放绘制、不改变布局，配合反比宽高补偿让编辑区始终填满容器。
+ * 选区层 / 光标层由 CodeMirror 的缩放支持统一对齐，点击定位不受缩放影响。
+ */
+.editor-wrap > .cm-editor {
+  transform: scale(var(--md-page-zoom, 1));
+  transform-origin: 0 0;
+  width: var(--md-page-zoom-size, 100%) !important;
+  height: var(--md-page-zoom-size, 100%) !important;
 }
 .cm-editor.drop-target::after {
   content: "松开以打开 Markdown 文件";
@@ -967,4 +976,151 @@ body.resizing-outline .block-handle {
 .md-preview-graphic {
   width: 100%;
   height: 100%;
+}
+
+/* ================= 代码语言 / 表格操作浮层菜单（挂载到 body，避免受页面缩放 transform 影响） ================= */
+.cm-md-lang-menu {
+  position: fixed;
+  z-index: 40;
+  width: 216px;
+  padding: 6px;
+  border: 1px solid var(--menu-border);
+  border-radius: 6px;
+  background: var(--menu-bg);
+  color: var(--menu-fg);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.cm-md-lang-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  outline: none;
+  background: var(--input-bg);
+  color: var(--input-fg);
+  font-size: 12px;
+  font-family: inherit;
+}
+.cm-md-lang-input:focus {
+  border-color: var(--accent);
+}
+.cm-md-lang-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 208px;
+  margin-top: 5px;
+  overflow-y: auto;
+}
+.cm-md-lang-item {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--menu-fg);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cm-md-lang-item[hidden] {
+  display: none;
+}
+.cm-md-lang-item:hover,
+.cm-md-lang-item.focused {
+  background-color: var(--hover-bg);
+  color: var(--fg-strong);
+}
+.cm-md-lang-item.current {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+.cm-md-lang-error {
+  margin-top: 4px;
+  padding: 0 4px;
+  color: #e06c75;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.cm-md-lang-error[hidden] {
+  display: none;
+}
+.cm-md-lang-linenos {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px 2px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--menu-fg);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.cm-md-lang-linenos input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.cm-md-table-menu {
+  position: fixed;
+  z-index: 40;
+  width: 184px;
+  padding: 5px;
+  border: 1px solid var(--menu-border);
+  border-radius: 6px;
+  background: var(--menu-bg);
+  color: var(--menu-fg);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.cm-md-table-menu-title {
+  padding: 4px 8px;
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+.cm-md-table-menu button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--menu-fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.cm-md-table-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--fg-dim);
+}
+.cm-md-table-menu button:hover {
+  background-color: var(--hover-bg);
+  color: var(--fg-strong);
+}
+.cm-md-table-menu button:hover .cm-md-table-menu-icon {
+  color: var(--fg-strong);
+}
+.cm-md-table-menu button.is-active {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+.cm-md-table-menu button.is-active .cm-md-table-menu-icon {
+  color: var(--accent);
+}
+.cm-md-table-menu hr {
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  margin: 4px 2px;
 }

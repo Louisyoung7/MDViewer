@@ -541,8 +541,8 @@ export function openLanguageMenu(ctx: MenuContext): void {
     finish({ lineNumbers: lineCheck.checked });
   });
 
-  // 挂到编辑器根节点下，复用编辑器主题里的样式变量
-  view.dom.appendChild(el);
+  // 挂到 body（不在缩放变换容器内），固定定位按视口坐标计算，缩放时也不会偏移或缩小
+  document.body.appendChild(el);
   const anchorRect = ctx.anchorEl.getBoundingClientRect();
   const menuRect = el.getBoundingClientRect();
   const margin = 8;

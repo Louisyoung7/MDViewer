@@ -1,8 +1,11 @@
 /**
  * 渲染页面缩放：Ctrl/Cmd + 滚轮缩放编辑区渲染内容（Live Preview / 源码页）。
  *
- * - 通过容器上的 CSS 变量 `--md-page-zoom` 驱动 `.cm-editor { zoom }`，
- *   让正文、选区层、widget、图片、表格与代码块整体等比缩放；工具栏与大纲不受影响。
+ * - 通过容器上的 CSS 变量驱动 `.cm-editor` 的 `transform: scale()` 与反比尺寸补偿，
+ *   让正文、选区层、光标层、widget、图片、表格与代码块整体等比缩放且始终填满编辑区；
+ *   工具栏与大纲不受影响。
+ * - 使用标准 CSS transform（CodeMirror 原生支持缩放检测与编辑层/光标层对齐），
+ *   不依赖各浏览器行为不一致的 CSS zoom，避免缩放后鼠标点击定位偏移。
  * - 以指针位置为锚点调整 scrollLeft / scrollTop，缩放后指针下的内容保持不动。
  * - 范围 0.5x–3x，滚轮步进沿用预览窗口的指数公式 `exp(-deltaY * 0.0015)`。
  */
@@ -47,6 +50,8 @@ export function attachPageZoom(options: PageZoomOptions): PageZoomController {
 
   const apply = () => {
     container.style.setProperty("--md-page-zoom", String(zoom));
+    // 反比尺寸：transform 不改变布局占位，编辑器布局盒需缩小 1/zoom 再放大，才能正好填满容器
+    container.style.setProperty("--md-page-zoom-size", `${100 / zoom}%`);
     container.dataset.pageZoom = String(zoom);
   };
 

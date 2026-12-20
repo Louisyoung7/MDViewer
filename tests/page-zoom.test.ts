@@ -43,6 +43,7 @@ describe("page-zoom", () => {
     });
 
     expect(container.style.getPropertyValue("--md-page-zoom")).toBe("1.5");
+    expect(container.style.getPropertyValue("--md-page-zoom-size")).toBe(`${100 / 1.5}%`);
     expect(container.dataset.pageZoom).toBe("1.5");
 
     const plain = makeWheel({ deltaY: -100 });
