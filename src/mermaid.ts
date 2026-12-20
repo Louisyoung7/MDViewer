@@ -693,7 +693,8 @@ function buildMermaidDeco(
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     if (active[i]) {
-      // 编辑态：源码保留在上方（代码块界面），图形继续渲染在源码下方（块末尾挂块级 widget）
+      // 编辑态：源码保留在上方（代码块界面）并按源码色显示，图形继续渲染在源码下方（块末尾挂块级 widget）
+      out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));
       out.push(
         Decoration.widget({
           block: true,

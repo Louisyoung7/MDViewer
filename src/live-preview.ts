@@ -572,6 +572,9 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
               widget: new MathWidget(m.tex, false, state.sliceDoc(m.from, m.to)),
             }).range(m.from, m.to),
           );
+        } else {
+          // 行内公式编辑态：露出的 `$...$` 源码统一用源码色
+          out.push(mark("cm-md-source").range(m.from, m.to));
         }
       }
     }
@@ -620,6 +623,7 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
                     }).range(nFrom, nTo),
                   );
                 } else {
+                  out.push(mark("cm-md-source").range(nFrom, nTo));
                   out.push(activeImageDecoration(doc, nFrom, nTo, tag.alt, src, tag.title));
                 }
               }
@@ -643,11 +647,12 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
                 );
                 return false;
               }
-              // 编辑态：源码保留，图片继续显示在源码下方 / 后方
+              // 编辑态：源码保留并按源码色显示，图片继续显示在源码下方 / 后方
+              out.push(mark("cm-md-source").range(nFrom, nTo));
               out.push(activeImageDecoration(doc, nFrom, nTo, info.alt, src, info.title));
+              return false;
             }
           }
-          // 编辑态：继续遍历子节点（标记不会被隐藏），展示源码供修改
           return;
         }
 
@@ -746,6 +751,7 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
           if (parent === "InlineCode") {
             const p = ref.node.parent!;
             if (!touches(sel, p.from, p.to)) out.push(hide.range(nFrom, nTo));
+            else out.push(mark("cm-md-source").range(nFrom, nTo));
           }
           return;
         }
@@ -780,21 +786,25 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
                 nTo,
               ),
             );
+          } else {
+            out.push(mark("cm-md-source").range(nFrom, nTo));
           }
           return;
         }
 
-        // ---- 块标记（# >）：光标在该行则显示，否则隐藏 ----
+        // ---- 块标记（# >）：光标在该行则显示并按源码色标示，否则隐藏 ----
         if (BLOCK_MARKS.has(name)) {
           const ln = doc.lineAt(nFrom).number;
           if (!activeLines.has(ln)) out.push(hide.range(nFrom, nTo));
+          else out.push(mark("cm-md-source").range(nFrom, nTo));
           return;
         }
 
-        // ---- 行内标记（* ~~ ` [ ] ~ ^）：光标在该节点内则显示 ----
+        // ---- 行内标记（* ~~ ` [ ] ~ ^）：光标在该节点内则显示并按源码色标示 ----
         if (INLINE_MARKS.has(name)) {
           const p = ref.node.parent;
           if (!p || !touches(sel, p.from, p.to)) out.push(hide.range(nFrom, nTo));
+          else out.push(mark("cm-md-source").range(nFrom, nTo));
           return;
         }
 

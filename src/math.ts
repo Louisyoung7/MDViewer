@@ -301,7 +301,8 @@ function buildMathDeco(blocks: MathBlock[], active: boolean[]): DecorationSet {
     const b = blocks[i];
     const widget = new MathWidget(b.tex, true, b.raw);
     if (active[i]) {
-      // 编辑态：源码保留在上方可编辑，公式继续渲染在源码下方（块末尾挂块级 widget）
+      // 编辑态：源码保留在上方可编辑并按源码色显示，公式继续渲染在源码下方（块末尾挂块级 widget）
+      out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));
       out.push(Decoration.widget({ block: true, side: 1, widget }).range(b.to));
     } else {
       out.push(

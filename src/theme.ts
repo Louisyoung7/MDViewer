@@ -165,8 +165,12 @@ export const editorTheme = EditorView.theme(
     },
 
     // ---- 行内语义 ----
-    ".cm-md-strong": { fontWeight: "700", color: "var(--fg-strong)" },
-    ".cm-md-em": { fontStyle: "italic" },
+    // 加粗 / 斜体用独立语义色与常规正文拉开差距；加粗字重提到 800 增强对比
+    ".cm-md-strong": { fontWeight: "800", color: "var(--md-strong-fg)" },
+    ".cm-md-em": { fontStyle: "italic", color: "var(--md-em-fg)" },
+    // 渲染态露出的源码（语法标记、公式 / 图片 / Mermaid / SVG 源码）统一用源码色；
+    // 覆盖内部语法高亮 token 的颜色，保证所有源码与正文颜色明显不同
+    ".cm-md-source, .cm-md-source *": { color: "var(--md-source-fg)" },
     ".cm-md-strike": { textDecoration: "line-through", opacity: "0.62" },
     ".cm-md-inline-code": {
       backgroundColor: "var(--code-bg)",
@@ -231,6 +235,7 @@ export const editorTheme = EditorView.theme(
     ".cm-md-svg-error": {
       whiteSpace: "pre-wrap",
       wordBreak: "break-word",
+      color: "var(--md-source-fg)",
       fontFamily:
         'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
       fontSize: "0.88em",
@@ -307,7 +312,7 @@ export const editorTheme = EditorView.theme(
     ".cm-md-mermaid-error-code": {
       margin: "0",
       padding: "0 14px 10px",
-      color: "var(--fg)",
+      color: "var(--md-source-fg)",
       fontFamily:
         'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
       fontSize: "0.9em",
@@ -342,7 +347,7 @@ export const editorTheme = EditorView.theme(
     ".cm-md-math-inline .katex": { fontSize: "1.04em" },
     ".cm-md-math-block .katex-display": { margin: "0" },
     ".cm-md-math-loading": {
-      color: "var(--fg-dim)",
+      color: "var(--md-source-fg)",
       backgroundColor: "var(--accent-soft)",
       borderRadius: "4px",
       padding: "0 4px",
@@ -352,7 +357,7 @@ export const editorTheme = EditorView.theme(
     },
     ".cm-md-math-block.cm-md-math-loading": { display: "block", padding: "12px 16px" },
     ".cm-md-math-error": {
-      color: "var(--fg-dim)",
+      color: "var(--md-source-fg)",
       backgroundColor: "var(--accent-soft)",
       borderRadius: "4px",
       padding: "0 4px",
@@ -751,6 +756,7 @@ export const editorTheme = EditorView.theme(
       outline: "none",
       width: "100%",
       minHeight: "1.55em",
+      color: "var(--md-source-fg)",
       fontFamily: "var(--md-font-family, inherit)",
       fontSize: "inherit",
       lineHeight: "1.55",

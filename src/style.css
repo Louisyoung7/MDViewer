@@ -32,6 +32,10 @@
   --otree-depth-2: #aab1bd;
   --quote-fg: #8a919e;
   --quote-bar: #4b5263;
+  /* Markdown 渲染语义色：加粗 / 斜体 / 渲染态露出的源码 */
+  --md-strong-fg: #e5c07b;
+  --md-em-fg: #c678dd;
+  --md-source-fg: #56b6c2;
 
   /* 强调色 */
   --accent: #61afef;
@@ -95,6 +99,9 @@
     --otree-depth-2: #5c5e68;
     --quote-fg: #6a6c76;
     --quote-bar: #c3c6cf;
+    --md-strong-fg: #986801;
+    --md-em-fg: #a626a4;
+    --md-source-fg: #0b7285;
     --accent: #4078f2;
     --accent-soft: rgba(64, 120, 242, 0.12);
     --accent-contrast: #ffffff;
@@ -196,10 +203,16 @@ body.vscode-high-contrast-light {
 body.vscode-dark,
 body.vscode-high-contrast {
   color-scheme: dark;
+  --md-strong-fg: var(--vscode-editorWarning-foreground, #e5c07b);
+  --md-em-fg: var(--vscode-terminal-ansiMagenta, #c678dd);
+  --md-source-fg: var(--vscode-terminal-ansiCyan, #56b6c2);
 }
 body.vscode-light,
 body.vscode-high-contrast-light {
   color-scheme: light;
+  --md-strong-fg: var(--vscode-editorWarning-foreground, #986801);
+  --md-em-fg: var(--vscode-terminal-ansiMagenta, #a626a4);
+  --md-source-fg: var(--vscode-terminal-ansiCyan, #0b7285);
 }
 body.vscode-high-contrast,
 body.vscode-high-contrast-light {

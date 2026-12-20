@@ -512,8 +512,9 @@ function buildSvgDeco(blocks: SvgBlockInfo[], active: boolean[]): DecorationSet 
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     if (active[i]) {
-      // 激活态（光标/选区进入或点击图形）：源码保持可见可编辑，同时继续渲染图形。
+      // 激活态（光标/选区进入或点击图形）：源码保留可见可编辑，并按源码色显示，同时继续渲染图形。
       // 块级图形挂在源码块末尾下方，形成「原始 md 代码在上、渲染结果在下」。
+      out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));
       if (b.kind === "block") {
         out.push(
           Decoration.widget({
