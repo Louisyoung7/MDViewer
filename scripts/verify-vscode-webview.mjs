@@ -3019,6 +3019,21 @@ const report = {};
     docUnchangedFromRemote: window.__editor.view.state.doc.toString() !== window.__hostMessages.at(-1)?.text,
   }));
 
+  // 行/列握柄：无需先点单元格，列专属菜单直接插列并保留单元格内容
+  await page.locator('.cm-md-table-col-handle[data-col="0"]').click();
+  await page.waitForTimeout(120);
+  const handleMenu = await page.evaluate(() => ({
+    kind: document.querySelector(".cm-md-table-menu")?.dataset.tableMenuKind,
+    items: [...document.querySelectorAll(".cm-md-table-menu button")].map((b) => b.textContent),
+  }));
+  await page.click('[data-table-action="col-left"]');
+  await page.waitForTimeout(180);
+  const afterHandleCol = await page.evaluate(() => ({
+    header: window.__editor.view.state.doc.toString().split("\n")[2],
+    doc: window.__editor.view.state.doc.toString(),
+    edits: window.__hostMessages.filter((m) => m.type === "edit").length,
+  }));
+
   report.webviewTable = {
     initial,
     editing,
@@ -3026,6 +3041,8 @@ const report = {};
     colEditChanges: afterCol.edits.at(-1)?.changes?.length ?? 0,
     remote,
     afterUndo,
+    handleMenu,
+    afterHandleCol: { header: afterHandleCol.header, edits: afterHandleCol.edits },
     checks: {
       inlineRendered: initial.strong === 1 && initial.em === 1 && initial.code === 1 && initial.del === 1 &&
         initial.links.includes("https://example.com") && initial.aligns.join(",") === "left,center,right",
@@ -3037,6 +3054,13 @@ const report = {};
       colWrittenBack: afterCol.header.split("|").length === 6 && afterCol.edits.length > 0,
       remoteNoEcho: remote.docMatches && remote.editCount === afterCol.edits.length && remote.cursor === afterCol.cursor,
       undoRestored: afterUndo.header.split("|").length === 5,
+      handleColInsert: handleMenu.kind === "col" &&
+        handleMenu.items.join(",") === "在左边插入一列,在右边插入一列,删除列,居左,居中,居右" &&
+        afterHandleCol.header.split("|").length === 6 &&
+        afterHandleCol.doc.includes("**粗体**") &&
+        afterHandleCol.doc.includes("| 第三行 |") &&
+        afterHandleCol.doc.includes("| 名称 |") &&
+        afterHandleCol.edits > afterCol.edits.length,
     },
     errors,
   };

@@ -285,6 +285,161 @@ void tableEdit;
   };
 }
 
+/* ================= 表格行/列握柄与无首尾管道符修复 ================= */
+{
+  const setDoc = async (text) => {
+    await page.evaluate((t) => {
+      const v = window.__editor.view;
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: 0 } });
+    }, text);
+    await page.waitForTimeout(450);
+  };
+  const getDoc = () => page.evaluate(() => window.__editor.view.state.doc.toString());
+
+  // 省略首尾管道符的合法 GFM 表格：列操作后首尾列内容必须保留
+  await setDoc([
+    "# 表格握柄", "",
+    "名称 | 值 | 备注",
+    "--- | :---: | ---",
+    "A | a | x",
+    "B | b | y",
+    "", "尾部正文",
+  ].join("\n"));
+  const handles = await page.evaluate(() => ({
+    col: document.querySelectorAll(".cm-md-table-col-handle").length,
+    row: document.querySelectorAll(".cm-md-table-row-handle").length,
+  }));
+  await page.locator('.cm-md-table-col-handle[data-col="1"]').hover();
+  await page.waitForTimeout(220);
+  const colHandleOpacity = await page.evaluate(
+    () => getComputedStyle(document.querySelector('.cm-md-table-col-handle[data-col="1"]')).opacity,
+  );
+  await page.locator('.cm-md-table-col-handle[data-col="1"]').click();
+  await page.waitForTimeout(100);
+  const colMenu = await page.evaluate(() => ({
+    kind: document.querySelector(".cm-md-table-menu")?.dataset.tableMenuKind,
+    items: [...document.querySelectorAll(".cm-md-table-menu button")].map((b) => b.textContent),
+    active: document.querySelector(".cm-md-table-menu button.is-active")?.textContent,
+  }));
+  await page.click('[data-table-action="col-right"]');
+  await page.waitForTimeout(200);
+  const afterColHandle = await getDoc();
+  const noOuterPreserved = afterColHandle.includes("| A | a |    | x |") &&
+    afterColHandle.includes("| B | b |    | y |") &&
+    afterColHandle.includes("| --- | :---: | --- | --- |");
+
+  // 行握柄：无需先点单元格，整行插入且原内容不丢
+  await setDoc([
+    "# 表格握柄", "",
+    "| A | B |",
+    "| --- | --- |",
+    "| a1 | b1 |",
+    "| a2 | b2 |",
+    "", "尾部正文",
+  ].join("\n"));
+  await page.locator('.cm-md-table-row-handle[data-row="2"]').hover();
+  await page.waitForTimeout(220);
+  const rowHandleOpacity = await page.evaluate(
+    () => getComputedStyle(document.querySelector('.cm-md-table-row-handle[data-row="2"]')).opacity,
+  );
+  await page.locator('.cm-md-table-row-handle[data-row="2"]').click();
+  await page.waitForTimeout(100);
+  const rowMenuItems = await page.evaluate(() =>
+    [...document.querySelectorAll(".cm-md-table-menu button")].map((b) => b.textContent),
+  );
+  await page.click('[data-table-action="row-above"]');
+  await page.waitForTimeout(200);
+  const afterRowHandle = await getDoc();
+  const rowHandleOk = afterRowHandle.includes("| a1 | b1 |") &&
+    afterRowHandle.includes("| a2 | b2 |") &&
+    afterRowHandle.split("\n").length === 9;
+
+  // 编辑中直接操作列握柄：先提交未写回文本再插列
+  const cellPoint = await page.evaluate(() => {
+    const td = document.querySelector('.cm-md-table td[data-row="1"][data-col="0"]');
+    if (!td) return null;
+    const r = td.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(cellPoint.x, cellPoint.y);
+  await page.waitForTimeout(120);
+  await page.keyboard.type("编辑中");
+  await page.locator('.cm-md-table-col-handle[data-col="0"]').click();
+  await page.waitForTimeout(100);
+  const menuWhileEdit = await page.evaluate(() => {
+    const m = document.querySelector(".cm-md-table-menu");
+    return m ? { rect: m.getBoundingClientRect().toJSON(), kind: m.dataset.tableMenuKind } : null;
+  });
+  await page.click('[data-table-action="col-left"]');
+  await page.waitForTimeout(220);
+  const afterEditCol = await getDoc();
+  const handlesAfterEditCol = await page.evaluate(() => ({
+    col: document.querySelectorAll(".cm-md-table-col-handle").length,
+    row: document.querySelectorAll(".cm-md-table-row-handle").length,
+  }));
+  const editThenHandleOk = afterEditCol.includes("|    | 编辑中 | b1 |") &&
+    afterEditCol.includes("|    | a2 | b2 |") &&
+    handlesAfterEditCol.col === 3 && handlesAfterEditCol.row === 3 &&
+    menuWhileEdit?.kind === "col" && menuWhileEdit.rect.width > 0;
+
+  // Esc 取消单元格编辑后握柄恢复
+  await setDoc(["# T", "", "| A | B |", "| --- | --- |", "| a1 | b1 |", "", "尾"].join("\n"));
+  const cancelPoint = await page.evaluate(() => {
+    const td = document.querySelector('.cm-md-table td[data-row="1"][data-col="0"]');
+    const r = td.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(cancelPoint.x, cancelPoint.y);
+  await page.waitForTimeout(120);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  const handlesAfterCancel = await page.evaluate(() => ({
+    row: document.querySelectorAll(".cm-md-table-row-handle").length,
+    col: document.querySelectorAll(".cm-md-table-col-handle").length,
+  }));
+
+  // 紧跟表格的普通文本行：列操作不能吞掉其内容
+  await setDoc(["# T", "", "| A | B |", "| --- | --- |", "| a1 | b1 |", "尾部正文"].join("\n"));
+  await page.locator('.cm-md-table-col-handle[data-col="0"]').click();
+  await page.waitForTimeout(100);
+  await page.click('[data-table-action="col-right"]');
+  await page.waitForTimeout(200);
+  const tailKept = (await getDoc()).includes("尾部正文");
+
+  await page.click("#btn-reset");
+  await page.waitForTimeout(200);
+
+  report.tableHandles = {
+    handles,
+    colHandleOpacity,
+    colMenu,
+    afterColHandle,
+    noOuterPreserved,
+    rowHandleOpacity,
+    rowMenuItems,
+    afterRowHandle,
+    menuWhileEdit,
+    afterEditCol,
+    handlesAfterEditCol,
+    handlesAfterCancel,
+    tailKept,
+    checks: {
+      handlesMounted: handles.col === 3 && handles.row === 2,
+      colHandleRevealsOnHover: Number(colHandleOpacity) > 0.9,
+      colMenuSpecific: colMenu.kind === "col" &&
+        colMenu.items.join(",") === "在左边插入一列,在右边插入一列,删除列,居左,居中,居右" &&
+        colMenu.active === "居中",
+      noOuterPipesPreserved: noOuterPreserved,
+      rowHandleRevealsOnHover: Number(rowHandleOpacity) > 0.9,
+      rowMenuSpecific: rowMenuItems.join(",") === "在上方插入一行,在下方插入一行,删除行",
+      rowHandleInsertPreservesContent: rowHandleOk,
+      editThenColHandle: editThenHandleOk,
+      cancelRestoresHandles: handlesAfterCancel.row === 1 && handlesAfterCancel.col === 2,
+      trailingParagraphKept: tailKept,
+    },
+  };
+}
+
 /* ================= 新增：图片 / 链接 / 代码复制 / 搜索 ================= */
 await page.evaluate(() => {
   document.getElementById("settings-menu").hidden = true;

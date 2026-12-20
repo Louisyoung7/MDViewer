@@ -33,7 +33,7 @@ import {
 } from "./code-block";
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 import { createPreviewButton } from "./preview-window";
-import { openTableMenu, renderTableInline } from "./table";
+import { mountTableHandles, openTableMenu, parseTableBlock, renderTableInline } from "./table";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
@@ -256,6 +256,8 @@ class TableWidget extends WidgetType {
         el.dataset.row = String(ri);
         el.dataset.col = String(ci);
         renderTableInline(el, cell.trim());
+        // 悬停表头 / 行首出现的握柄：点击直接打开该列 / 该行的操作菜单
+        mountTableHandles(el, view, table, ri, ci);
         const align = this.aligns[ci];
         if (align) el.style.textAlign = align;
         tr.appendChild(el);
@@ -383,32 +385,12 @@ const MATH_CONTAINER_NODES = new Set([
   "Task",
 ]);
 
-/** 解析表格语法树：返回行（首行为表头）与每列对齐方式 */
+/** 解析表格语法树：返回行（首行为表头）与每列对齐方式；拆分规则与行列命令共用（src/table.ts） */
 function parseTable(
   state: EditorState,
   node: SyntaxNode,
 ): { rows: string[][]; aligns: ("left" | "center" | "right")[] } {
-  const rows: string[][] = [];
-  let aligns: ("left" | "center" | "right")[] = [];
-  for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (child.name === "TableHeader" || child.name === "TableRow") {
-      const cells: string[] = [];
-      for (let c = child.firstChild; c; c = c.nextSibling) {
-        if (c.name === "TableCell") cells.push(state.sliceDoc(c.from, c.to));
-      }
-      rows.push(cells);
-    } else if (child.name === "TableDelimiter" && rows.length === 1) {
-      // 分隔行：解析 :--- / :---: / ---: 决定对齐
-      const raw = state.sliceDoc(child.from, child.to);
-      aligns = raw.split("|").filter((s) => s.trim()).map((s) => {
-        const x = s.trim();
-        if (x.startsWith(":") && x.endsWith(":")) return "center";
-        if (x.endsWith(":")) return "right";
-        return "left";
-      });
-    }
-  }
-  return { rows, aligns };
+  return parseTableBlock(state, node);
 }
 
 /** 从语法树节点中取出链接目标 URL */

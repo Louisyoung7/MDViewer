@@ -580,9 +580,10 @@ export const editorTheme = EditorView.theme(
     },
 
     // ---- 表格 widget ----
+    // 上 / 左留出内边距，容纳列上方的握柄与行左侧的握柄（溢出裁切时也在 wrap 盒内）
     ".cm-md-table-wrap": {
       position: "relative",
-      padding: "6px 0 12px",
+      padding: "20px 0 12px 24px",
       overflowX: "auto",
       width: "100%",
     },
@@ -608,6 +609,54 @@ export const editorTheme = EditorView.theme(
       cursor: "pointer",
     },
     ".cm-md-table-tools-btn:hover": { color: "var(--fg-strong)" },
+    // 行 / 列悬停握柄：整条触发区透明但可悬停，进入附近即显形
+    ".cm-md-table-handle": {
+      position: "absolute",
+      zIndex: "3",
+      display: "flex",
+      padding: "0",
+      border: "0",
+      background: "transparent",
+      cursor: "pointer",
+      opacity: "0",
+      transition: "opacity .12s",
+      userSelect: "none",
+      WebkitUserSelect: "none",
+    },
+    ".cm-md-table-col-handle": {
+      top: "-18px",
+      left: "0",
+      right: "0",
+      height: "18px",
+      alignItems: "flex-end",
+      justifyContent: "center",
+    },
+    ".cm-md-table-row-handle": {
+      top: "0",
+      bottom: "0",
+      left: "-24px",
+      width: "24px",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    ".cm-md-table-grip": {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "18px",
+      height: "14px",
+      borderRadius: "4px",
+      background: "var(--panel-hover)",
+      color: "var(--fg-dim)",
+    },
+    ".cm-md-table-row-handle .cm-md-table-grip": { width: "16px", height: "20px" },
+    ".cm-md-table-handle:hover .cm-md-table-grip": {
+      background: "var(--hover-bg)",
+      color: "var(--fg-strong)",
+    },
+    ".cm-md-table th:hover > .cm-md-table-handle, .cm-md-table tr:hover .cm-md-table-row-handle, .cm-md-table-handle:hover, .cm-md-table-handle:focus-visible": {
+      opacity: "1",
+    },
     ".cm-md-table-menu": {
       position: "fixed",
       zIndex: "40",
@@ -626,7 +675,9 @@ export const editorTheme = EditorView.theme(
       fontSize: "11px",
     },
     ".cm-md-table-menu button": {
-      display: "block",
+      display: "flex",
+      alignItems: "center",
+      gap: "7px",
       width: "100%",
       padding: "5px 8px",
       border: "0",
@@ -638,10 +689,23 @@ export const editorTheme = EditorView.theme(
       textAlign: "left",
       cursor: "pointer",
     },
+    ".cm-md-table-menu-icon": {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      flex: "none",
+      color: "var(--fg-dim)",
+    },
     ".cm-md-table-menu button:hover": {
       backgroundColor: "var(--hover-bg)",
       color: "var(--fg-strong)",
     },
+    ".cm-md-table-menu button:hover .cm-md-table-menu-icon": { color: "var(--fg-strong)" },
+    ".cm-md-table-menu button.is-active": {
+      backgroundColor: "var(--accent-soft)",
+      color: "var(--accent)",
+    },
+    ".cm-md-table-menu button.is-active .cm-md-table-menu-icon": { color: "var(--accent)" },
     ".cm-md-table-menu hr": {
       border: "0",
       borderTop: "1px solid var(--border-soft)",
@@ -664,6 +728,7 @@ export const editorTheme = EditorView.theme(
       lineHeight: "1.55",
     },
     ".cm-md-table th, .cm-md-table td": {
+      position: "relative",
       border: "1px solid var(--table-border)",
       padding: "9px 14px",
       minWidth: "72px",

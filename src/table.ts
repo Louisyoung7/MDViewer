@@ -136,45 +136,72 @@ export interface TableModel {
   columns: number;
 }
 
+/** 判断 index 处的字符是否被反斜杠转义（偶数个 `\` 表示未转义） */
+function isEscapedAt(text: string, index: number): boolean {
+  let n = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) n++;
+  return n % 2 === 1;
+}
+
+/**
+ * 按 GFM 规则把一行表格拆成单元格：
+ * - 首尾管道符可省略（`a | b` 与 `| a | b |` 等价）
+ * - 转义的 `\|` 不作为分隔符
+ * - 返回每个单元格的 trim 区间与含两侧空格的原始区间
+ */
+function splitTableRow(raw: string, base: number): TableCell[] {
+  const bars: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "|" && !isEscapedAt(raw, i)) bars.push(i);
+  }
+  const lead = bars.length > 0 && raw.slice(0, bars[0]).trim() === "";
+  const trail = bars.length > 0 && raw.slice(bars[bars.length - 1] + 1).trim() === "";
+  const start = lead ? bars[0] + 1 : 0;
+  const end = trail ? bars[bars.length - 1] : raw.length;
+  const inner = bars.slice(lead ? 1 : 0, trail ? -1 : undefined);
+  const ranges: Array<[number, number]> = [];
+  let cursor = start;
+  for (const b of inner) {
+    if (b < start || b > end) continue;
+    ranges.push([cursor, b]);
+    cursor = b + 1;
+  }
+  ranges.push([cursor, end]);
+  return ranges.map(([s, e]) => {
+    const absFrom = base + s;
+    const absTo = base + e;
+    const text = raw.slice(s, e);
+    const leadSpaces = text.length - text.trimStart().length;
+    const trailSpaces = text.length - text.trimEnd().length;
+    const from = Math.min(absTo, absFrom + leadSpaces);
+    const to = Math.max(from, absTo - trailSpaces);
+    return { from, to, rawFrom: absFrom, rawTo: absTo, text: text.trim() };
+  });
+}
+
+function alignsOfRow(cells: TableCell[]): Align[] {
+  return cells
+    .map((c) => c.text)
+    .filter(Boolean)
+    .map((s) =>
+      s.startsWith(":") && s.endsWith(":") ? "center" : s.endsWith(":") ? "right" : "left",
+    );
+}
+
 function parseTableModel(state: EditorState, node: SyntaxNode): TableModel | null {
   const rows: TableRow[] = [];
   let aligns: Align[] = [];
   let delimiterLine = 0;
   for (let child = node.firstChild; child; child = child.nextSibling) {
     if (child.name === "TableHeader" || child.name === "TableRow") {
-      // 直接按未转义的管道符切分：Lezer 对全空单元格可能不产出 TableCell 节点，
-      // 用它做整块重建会把「|  |  |」误判成一列并丢掉后续单元格。
-      const rawLine = state.sliceDoc(child.from, child.to);
-      const bars: number[] = [];
-      for (let i = 0; i < rawLine.length; i++) {
-        if (rawLine[i] === "|" && rawLine[i - 1] !== "\\") bars.push(i);
-      }
-      const cells: TableCell[] = [];
-      for (let k = 0; k + 1 < bars.length; k++) {
-        const s = child.from + bars[k] + 1;
-        const e = child.from + bars[k + 1];
-        const text = rawLine.slice(bars[k] + 1, bars[k + 1]);
-        const lead = text.length - text.trimStart().length;
-        const trail = text.length - text.trimEnd().length;
-        const from = Math.min(e, s + lead);
-        cells.push({
-          from,
-          to: Math.max(from, e - trail),
-          rawFrom: s,
-          rawTo: e,
-          text: text.trim(),
-        });
-      }
-      rows.push({ line: state.doc.lineAt(child.from).number, cells });
+      const rawLine = state.sliceDoc(child.from, child.to).replace(/\r?\n$/, "");
+      // 按未转义管道符切分：兼容省略首尾 `|` 的表格与全空单元格；
+      // Lezer 的 TableRow 也可能覆盖紧跟表格、没有空行分隔的普通文本行，这里保留其文本为单单元格。
+      rows.push({ line: state.doc.lineAt(child.from).number, cells: splitTableRow(rawLine, child.from) });
     } else if (child.name === "TableDelimiter" && !delimiterLine) {
       delimiterLine = state.doc.lineAt(child.from).number;
-      const raw = state.sliceDoc(child.from, child.to);
-      aligns = [...raw.matchAll(/\|([^|]*)/g)]
-        .map((m) => m[1].trim())
-        .filter(Boolean)
-        .map((s) =>
-          s.startsWith(":") && s.endsWith(":") ? "center" : s.endsWith(":") ? "right" : "left",
-        );
+      const raw = state.sliceDoc(child.from, child.to).replace(/\r?\n$/, "");
+      aligns = alignsOfRow(splitTableRow(raw, child.from));
     }
   }
   if (!rows.length || !delimiterLine) return null;
@@ -187,6 +214,19 @@ function parseTableModel(state: EditorState, node: SyntaxNode): TableModel | nul
     aligns,
     delimiterLine,
     columns: Math.max(...rows.map((r) => r.cells.length)),
+  };
+}
+
+/** 渲染层共享的表格解析结果（与行列命令使用同一套拆分规则，避免两边不一致） */
+export function parseTableBlock(
+  state: EditorState,
+  node: SyntaxNode,
+): { rows: string[][]; aligns: Align[] } {
+  const model = parseTableModel(state, node);
+  if (!model) return { rows: [], aligns: [] };
+  return {
+    rows: model.rows.map((r) => r.cells.map((c) => c.text)),
+    aligns: model.aligns,
   };
 }
 
@@ -273,15 +313,16 @@ function escapeCellText(text: string): string {
 /** 提交当前单元格编辑：纯文本写回源码，返回提交的坐标 */
 export function commitActiveTableCell(view: EditorView): CellCoord | null {
   if (!activeCellEdit) return lastCell;
-  const { td, editor, from, row, col, cleanup } = activeCellEdit;
+  const { td, tableEl, editor, from, row, col, cleanup } = activeCellEdit;
   activeCellEdit = null;
   cleanup();
   td.classList.remove("cm-md-table-cell-editing");
   const text = (editor.textContent ?? "").trim();
   const found = cellAt(view.state, { from, row, col });
-  // 先把该格恢复为渲染态，避免 widget 重建前 DOM 里残留多个 editor
+  // 先把该格恢复为渲染态（含行/列握柄），避免 widget 重建前 DOM 里残留多个 editor
   td.replaceChildren();
   renderTableInline(td, found?.cell.text ?? text);
+  mountTableHandles(td, view, tableEl, row, col);
   if (!found) return (lastCell = { from, row, col });
   // 只替换 trim 后的内容区间，保留单元格原有的对齐空格
   const insert = escapeCellText(text);
@@ -295,13 +336,14 @@ export function commitActiveTableCell(view: EditorView): CellCoord | null {
 /** 取消编辑，恢复渲染态（不写回） */
 export function cancelActiveTableCell(view: EditorView): void {
   if (!activeCellEdit) return;
-  const { td, from, row, col, cleanup } = activeCellEdit;
+  const { td, tableEl, from, row, col, cleanup } = activeCellEdit;
   activeCellEdit = null;
   cleanup();
   td.classList.remove("cm-md-table-cell-editing");
   const found = cellAt(view.state, { from, row, col });
   td.replaceChildren();
   renderTableInline(td, found?.cell.text ?? "");
+  mountTableHandles(td, view, tableEl, row, col);
 }
 
 /** 让单元格进入就地编辑：显示 Markdown 源码，Enter/blur 提交，Esc 取消，Tab 换格 */
@@ -395,9 +437,14 @@ export const tableClickHandler = EditorView.domEventHandlers({
     const cell = target?.closest?.("th, td") as HTMLElement | null;
     const tableEl = target?.closest?.(".cm-md-table") as HTMLElement | null;
     if (!target || !cell || !tableEl) return false;
-    // 工具按钮 / 链接 / 正在编辑的输入框各自处理事件
+    // 工具按钮 / 链接 / 行列表柄 / 正在编辑的输入框各自处理事件
     // 注意：不能查 [contenteditable]——CodeMirror 的 .cm-content 本身就有该属性
-    if (target.closest(".cm-md-table-tools-btn") || target.closest("a") || target.closest(".cm-md-table-cell-editor")) return true;
+    if (
+      target.closest(".cm-md-table-tools-btn") ||
+      target.closest(".cm-md-table-handle") ||
+      target.closest("a") ||
+      target.closest(".cm-md-table-cell-editor")
+    ) return true;
 
     let pos: number | null = null;
     try {
@@ -502,10 +549,17 @@ function replaceWholeTable(
   targetRow: number,
   targetCol: number,
 ): void {
+  const columns = Math.max(1, ...rows.map((r) => r.length));
+  const paddedRows = rows.map((r) => {
+    const copy = r.slice();
+    while (copy.length < columns) copy.push("");
+    return copy.length > columns ? copy.slice(0, columns) : copy;
+  });
+  const paddedAligns: Align[] = Array.from({ length: columns }, (_, i) => aligns[i] ?? "left");
   const lines = [
-    rowText(rows[0]),
-    `| ${aligns.map((a) => alignToken(a ?? "left")).join(" | ")} |`,
-    ...rows.slice(1).map(rowText),
+    rowText(paddedRows[0]),
+    `| ${paddedAligns.map((a) => alignToken(a ?? "left")).join(" | ")} |`,
+    ...paddedRows.slice(1).map(rowText),
   ];
   const insert = lines.join("\n");
   const lineIdx = targetRow === 0 ? 0 : targetRow + 1;
@@ -518,8 +572,19 @@ function replaceWholeTable(
   view.focus();
 }
 
-/** 执行一条表格命令；目标优先取最近点击/编辑的单元格，回退到光标所在表格 */
-export function runTableAction(view: EditorView, action: TableAction): boolean {
+/** 行/列握柄菜单指定的目标：按表格序号定位，避免编辑提交改变前面表格长度后偏移失效 */
+export interface TableActionTarget {
+  tableIndex: number;
+  row: number;
+  col: number;
+}
+
+/** 执行一条表格命令；优先使用菜单传入的明确目标，其次最近点击/编辑的单元格，最后回退到光标所在表格 */
+export function runTableAction(
+  view: EditorView,
+  action: TableAction,
+  target?: TableActionTarget,
+): boolean {
   // 编辑态下先提交，避免命令与未写回的文本互相覆盖
   commitActiveTableCell(view);
   const { state } = view;
@@ -527,7 +592,15 @@ export function runTableAction(view: EditorView, action: TableAction): boolean {
   let model: TableModel | null = null;
   let row = 0;
   let col = 0;
-  if (lastCell) {
+  if (target) {
+    const picked = tablesOf(state)[target.tableIndex] ?? null;
+    if (picked) {
+      model = picked;
+      row = Math.min(Math.max(0, target.row), picked.rows.length - 1);
+      col = Math.min(Math.max(0, target.col), Math.max(0, picked.columns - 1));
+    }
+  }
+  if (!model && lastCell) {
     const found = cellAt(state, lastCell);
     if (found?.model) {
       model = found.model;
@@ -543,8 +616,13 @@ export function runTableAction(view: EditorView, action: TableAction): boolean {
     tableHost.notify?.("请先把光标放到表格单元格内");
     return false;
   }
-  const cells = model.rows.map((r) => r.cells.map((c) => c.text));
-  const aligns = [...model.aligns];
+  const columns = Math.max(1, model.columns);
+  const cells = model.rows.map((r) => {
+    const arr = r.cells.map((c) => c.text);
+    while (arr.length < columns) arr.push("");
+    return arr.length > columns ? arr.slice(0, columns) : arr;
+  });
+  const aligns: Align[] = Array.from({ length: columns }, (_, i) => model.aligns[i] ?? "left");
 
   if (action === "row-above" || action === "row-below") {
     const blank = Array.from({ length: model.columns }, () => "  ");
@@ -615,11 +693,11 @@ export function runTableAction(view: EditorView, action: TableAction): boolean {
   }
 
   // 对齐：循环切换或按指定值写入分隔行，单元格内容不变
-  const target: Align = action === "align-left" ? "left"
+  const nextAlign: Align = action === "align-left" ? "left"
     : action === "align-center" ? "center"
     : action === "align-right" ? "right"
     : aligns[col] === "left" ? "center" : aligns[col] === "center" ? "right" : "left";
-  aligns[col] = target;
+  aligns[col] = nextAlign;
   const line = state.doc.line(model.delimiterLine);
   view.dispatch({
     changes: {
@@ -630,6 +708,92 @@ export function runTableAction(view: EditorView, action: TableAction): boolean {
   });
   view.focus();
   return true;
+}
+
+/* ---------------- 行 / 列悬停握柄 ---------------- */
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createGrip(): HTMLElement {
+  const grip = document.createElement("span");
+  grip.className = "cm-md-table-grip";
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 10 10");
+  svg.setAttribute("width", "10");
+  svg.setAttribute("height", "10");
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [cx, cy] of [[3, 2], [7, 2], [3, 5], [7, 5], [3, 8], [7, 8]]) {
+    const dot = document.createElementNS(SVG_NS, "circle");
+    dot.setAttribute("cx", String(cx));
+    dot.setAttribute("cy", String(cy));
+    dot.setAttribute("r", "1.1");
+    svg.appendChild(dot);
+  }
+  grip.appendChild(svg);
+  return grip;
+}
+
+/**
+ * 在渲染态单元格里挂上操作握柄：
+ * - 表头行每个单元格挂列握柄（位于列上方，点击打开列菜单）
+ * - 数据行首列挂行握柄（位于行左侧，点击打开行菜单）
+ * 单元格进入就地编辑时会被替换掉，提交 / 取消后由调用方重新挂载。
+ */
+export function mountTableHandles(
+  cellEl: HTMLElement,
+  view: EditorView,
+  tableEl: HTMLElement,
+  row: number,
+  col: number,
+): void {
+  const kind: "row" | "col" | null = row === 0 ? "col" : col === 0 ? "row" : null;
+  if (!kind) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `cm-md-table-handle cm-md-table-${kind}-handle`;
+  btn.dataset.row = String(row);
+  btn.dataset.col = String(col);
+  btn.title = kind === "col" ? "列操作" : "行操作";
+  btn.setAttribute("aria-label", btn.title);
+  btn.appendChild(createGrip());
+  btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  btn.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openTableHandleMenu(view, tableEl, btn, kind, row, col);
+  });
+  cellEl.appendChild(btn);
+}
+
+/** 握柄点击入口：先按 DOM 位置定位当前表格，再交给菜单（菜单内部会先提交未写回的单元格） */
+export function openTableHandleMenu(
+  view: EditorView,
+  tableEl: HTMLElement,
+  anchorEl: HTMLElement,
+  kind: "row" | "col",
+  row: number,
+  col: number,
+): void {
+  let pos: number | null = null;
+  try {
+    const p = view.posAtDOM(tableEl);
+    if (typeof p === "number") pos = p;
+  } catch {
+    // 回退到光标所在表格
+  }
+  const all = tablesOf(view.state);
+  let tableIndex = pos != null ? all.findIndex((t) => pos! >= t.from && pos! <= t.to) : -1;
+  if (tableIndex < 0) {
+    const head = view.state.selection.main.head;
+    tableIndex = all.findIndex((t) => head >= t.from && head <= t.to);
+  }
+  if (tableIndex < 0) return;
+  openTableMenu(view, anchorEl, { kind, tableIndex, row, col });
 }
 
 /* ---------------- 表格操作浮动菜单 ---------------- */
@@ -646,40 +810,128 @@ export function closeTableMenu(): void {
   activeMenu = null;
 }
 
-const MENU_ITEMS: Array<{ action: TableAction; label: string }> = [
+export interface TableMenuTarget extends TableActionTarget {
+  kind: "row" | "col";
+}
+
+type MenuEntry =
+  | { divider: true }
+  | { divider?: false; action: TableAction; label: string; icon?: string; active?: boolean };
+
+const ICON_PATHS: Record<string, string[]> = {
+  "col-left": ["M13 8H3", "M7 4 3 8l4 4"],
+  "col-right": ["M3 8h10", "M9 4l4 4-4 4"],
+  "row-above": ["M8 13V3", "M4 7l4-4 4 4"],
+  "row-below": ["M8 3v10", "M4 9l4 4 4-4"],
+  trash: ["M3 5h10", "M6 5V3h4v2", "M5 5l.5 8h5L11 5"],
+  "align-left": ["M2 4h12", "M2 8h8", "M2 12h10"],
+  "align-center": ["M2 4h12", "M4 8h8", "M3 12h10"],
+  "align-right": ["M2 4h12", "M6 8h8", "M4 12h10"],
+};
+
+function createMenuIcon(key: string): HTMLElement {
+  const icon = document.createElement("span");
+  icon.className = "cm-md-table-menu-icon";
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ICON_PATHS[key] ?? []) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  icon.appendChild(svg);
+  return icon;
+}
+
+const GENERIC_MENU: MenuEntry[] = [
   { action: "row-above", label: "在上方插入行" },
   { action: "row-below", label: "在下方插入行" },
+  { divider: true },
   { action: "col-left", label: "在左侧插入列" },
   { action: "col-right", label: "在右侧插入列" },
   { action: "row-delete", label: "删除当前行" },
   { action: "col-delete", label: "删除当前列" },
+  { divider: true },
   { action: "align-left", label: "列对齐：左对齐" },
   { action: "align-center", label: "列对齐：居中" },
   { action: "align-right", label: "列对齐：右对齐" },
 ];
 
-/** 挂在当前视图上的表格菜单；顶栏按钮与表格 widget 工具按钮共用 */
-export function openTableMenu(view: EditorView, anchorEl: HTMLElement): void {
-  commitActiveTableCell(view);
+function menuEntriesFor(target: TableMenuTarget | undefined, activeAlign: Align | null): MenuEntry[] {
+  if (!target) return GENERIC_MENU;
+  if (target.kind === "col") {
+    return [
+      { action: "col-left", label: "在左边插入一列", icon: "col-left" },
+      { action: "col-right", label: "在右边插入一列", icon: "col-right" },
+      { action: "col-delete", label: "删除列", icon: "trash" },
+      { divider: true },
+      { action: "align-left", label: "居左", icon: "align-left", active: activeAlign === "left" },
+      { action: "align-center", label: "居中", icon: "align-center", active: activeAlign === "center" },
+      { action: "align-right", label: "居右", icon: "align-right", active: activeAlign === "right" },
+    ];
+  }
+  return [
+    { action: "row-above", label: "在上方插入一行", icon: "row-above" },
+    { action: "row-below", label: "在下方插入一行", icon: "row-below" },
+    { action: "row-delete", label: "删除行", icon: "trash" },
+  ];
+}
+
+/**
+ * 挂在当前视图上的表格菜单：
+ * - 传入 target 时为行/列专属菜单（由握柄打开，对齐项高亮当前列对齐）
+ * - 未传 target 时保留通用的整表菜单（顶栏按钮与表格「⋯」共用，按最近单元格/光标定位）
+ */
+export function openTableMenu(view: EditorView, anchorEl: HTMLElement, target?: TableMenuTarget): void {
+  // 先取锚点位置：提交单元格编辑可能重建 widget DOM，导致锚点元素脱离文档
+  const anchor = anchorEl.querySelector<HTMLElement>(".cm-md-table-grip") ?? anchorEl;
+  const rect = anchor.getBoundingClientRect();
   closeTableMenu();
+  commitActiveTableCell(view);
+
+  let activeAlign: Align | null = null;
+  if (target) {
+    const table = tablesOf(view.state)[target.tableIndex];
+    if (!table) return;
+    if (target.kind === "col") activeAlign = table.aligns[target.col] ?? "left";
+  }
+
   const el = document.createElement("div");
-  el.className = "cm-md-table-menu";
+  el.className = target ? "cm-md-table-menu cm-md-table-menu-compact" : "cm-md-table-menu";
+  el.dataset.tableMenuKind = target?.kind ?? "table";
   el.setAttribute("role", "menu");
-  const title = document.createElement("div");
-  title.className = "cm-md-table-menu-title";
-  title.textContent = "表格操作（先点一个单元格）";
-  el.appendChild(title);
-  MENU_ITEMS.forEach((item, i) => {
-    if (i === 2 || i === 6) el.appendChild(document.createElement("hr"));
+  if (!target) {
+    const title = document.createElement("div");
+    title.className = "cm-md-table-menu-title";
+    title.textContent = "表格操作（先点一个单元格）";
+    el.appendChild(title);
+  }
+  for (const entry of menuEntriesFor(target, activeAlign)) {
+    if (entry.divider) {
+      el.appendChild(document.createElement("hr"));
+      continue;
+    }
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.dataset.tableAction = item.action;
-    btn.textContent = item.label;
+    btn.dataset.tableAction = entry.action;
+    if (entry.active) {
+      btn.classList.add("is-active");
+      btn.dataset.active = "true";
+    }
+    if (entry.icon) btn.appendChild(createMenuIcon(entry.icon));
+    btn.appendChild(document.createTextNode(entry.label));
     el.appendChild(btn);
-  });
+  }
   view.dom.appendChild(el);
 
-  const rect = anchorEl.getBoundingClientRect();
   const size = el.getBoundingClientRect();
   const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - size.width - 8));
   const below = rect.bottom + 6;
@@ -693,12 +945,17 @@ export function openTableMenu(view: EditorView, anchorEl: HTMLElement): void {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-table-action]");
     if (!btn) return;
     e.stopPropagation();
-    if (runTableAction(view, btn.dataset.tableAction as TableAction)) closeTableMenu();
+    if (runTableAction(view, btn.dataset.tableAction as TableAction, target)) closeTableMenu();
   });
 
   const onPointer = (e: PointerEvent) => {
     const t = e.target as HTMLElement;
-    if (el.contains(t) || t.closest(".cm-md-table-tools-btn") || t.closest("#btn-table-menu")) return;
+    if (
+      el.contains(t) ||
+      t.closest(".cm-md-table-tools-btn") ||
+      t.closest(".cm-md-table-handle") ||
+      t.closest("#btn-table-menu")
+    ) return;
     closeTableMenu();
   };
   const onKey = (e: KeyboardEvent) => {

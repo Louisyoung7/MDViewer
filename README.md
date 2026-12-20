@@ -69,7 +69,7 @@ node scripts/bench.mjs                # 性能基准（P95）
 
 ## 已知限制
 
-- 可编辑表格、块拖拽重排等尚未实现，见 `ROADMAP.md`。
+- 块拖拽重排、思维导图、导出 HTML/PDF 等按需规划，见 `ROADMAP.md`。
 - 内联 SVG 仅支持完整的 `<svg>...</svg>` 块或行内片段；任意其它 HTML 标签仍按源码显示。
 - 首屏仍包含 `@codemirror/language-data` 全量语言解析器（约 644KB 动态 chunk），后续按需拆分。
 
