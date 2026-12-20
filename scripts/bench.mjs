@@ -388,6 +388,84 @@ async function measureBuiltBundle() {
   }
   return out;
 }
+/* ---------------- 大纲 >300 标题：跟随 / 过滤 / 折叠展开 ---------------- */
+result.outlineLarge = await page.evaluate(async () => {
+  const v = window.__editor.view;
+  window.__editor.setMode("live");
+  const parts = ["# 总目录", ""];
+  for (let i = 1; i <= 360; i++) {
+    parts.push(`## 章节 ${i}`);
+    parts.push("");
+    parts.push(`这是第 ${i} 段正文。`);
+    parts.push("");
+  }
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: parts.join("\n") },
+    selection: { anchor: 0 },
+  });
+  await new Promise((r) => setTimeout(r, 320));
+
+  const stats = (arr) => {
+    const a = [...arr].sort((x, y) => x - y);
+    const at = (q) => a[Math.min(a.length - 1, Math.floor(q * a.length))];
+    return {
+      n: a.length,
+      mean: +(a.reduce((s, x) => s + x, 0) / a.length).toFixed(3),
+      p50: +at(0.5).toFixed(3),
+      p95: +at(0.95).toFixed(3),
+      max: +a[a.length - 1].toFixed(3),
+    };
+  };
+  const visibleCount = () =>
+    [...document.querySelectorAll(".otree-node")].filter((n) => !n.hidden).length;
+  const time = (fn) => {
+    const t0 = performance.now();
+    fn();
+    return performance.now() - t0;
+  };
+
+  const rows = document.querySelectorAll(".otree-row").length;
+  const toggle = document.getElementById("outline-toggle-all");
+  const collapseMs = time(() => toggle.click());
+  const afterCollapse = visibleCount();
+  const expandMs = time(() => toggle.click());
+  const afterExpand = visibleCount();
+
+  const input = document.getElementById("outline-search");
+  const filterTimes = [];
+  let afterFilter = 0;
+  for (const q of ["章节 3", "章节 36", "章节 360"]) {
+    input.value = q;
+    filterTimes.push(time(() => input.dispatchEvent(new Event("input", { bubbles: true }))));
+    afterFilter = visibleCount();
+  }
+  input.value = "";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+
+  const headingPositions = [];
+  for (let n = 1; n <= v.state.doc.lines; n++) {
+    const line = v.state.doc.line(n);
+    if (line.text.startsWith("## 章节")) headingPositions.push(line.from);
+  }
+  const follow = [];
+  for (let i = 0; i < 80; i++) {
+    const anchor = headingPositions[(i * 4) % headingPositions.length];
+    follow.push(time(() => v.dispatch({ selection: { anchor } })));
+  }
+
+  return {
+    headings: headingPositions.length + 1,
+    rows,
+    collapseMs: +collapseMs.toFixed(3),
+    expandMs: +expandMs.toFixed(3),
+    afterCollapse,
+    afterExpand,
+    filter: stats(filterTimes),
+    afterFilter,
+    follow: stats(follow),
+  };
+});
+
 result.bundle = await measureBuiltBundle();
 
 // IME 组合输入（中文）：用 CDP 模拟候选与提交

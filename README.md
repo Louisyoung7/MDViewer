@@ -94,7 +94,8 @@
 - 标题自动生成 GitHub 风格 slug（中文保留、标点过滤、重复标题追加 `-1` / `-2`）
 - 点击 `[文字](#标题)` 或 `Ctrl/Cmd+点击` 跳转，支持 URL 编码锚点，失效锚点 toast 提示
 - 悬停标题显示锚点按钮，一键复制 `#slug`
-- 左侧大纲支持折叠 / 展开、当前章节高亮、点击跳转与拖拽调宽（160–640px，双击复位，支持键盘）
+- 左侧大纲支持搜索过滤、单按钮全部折叠 / 展开切换、当前章节高亮、点击跳转（标题定位到视口约 30% 高度处）与拖拽调宽（160–640px，双击复位，支持键盘）
+- 大纲标题中的 `$...$` 行内公式直接渲染（KaTeX）
 
 ### 📐 页面宽度与布局
 
@@ -256,7 +257,8 @@ npm run dev                 # http://127.0.0.1:5173
 
 - 标题自动生成 GitHub 风格 slug（保留中文、标点过滤、重复标题追加 `-1` / `-2`）；渲染态点击 `[文字](#标题)` 或任意状态 `Ctrl/Cmd+点击` 滚动到对应标题并定位光标，支持 URL 编码锚点；失效锚点以 toast 提示。
 - 悬停标题右侧出现锚点按钮，点击复制 `#slug`。
-- 左侧大纲按标题层级生成，支持折叠 / 展开、当前章节高亮跟随、点击跳转与拖拽右边缘调整宽度：160–640px，双击恢复 288px，支持键盘 `←` / `→` / `Home`。
+- 左侧大纲按标题层级生成，支持搜索过滤、单按钮全部折叠 / 展开切换、当前章节高亮跟随、点击跳转与拖拽右边缘调整宽度：160–640px，双击恢复 288px，支持键盘 `←` / `→` / `Home`；按钮图标与提示文字随折叠状态变化。
+- 点击大纲跳转时标题停在视口约 30% 高度处（上方约 30%、下方约 70% 显示正文）；标题内的 `$...$` 行内公式按 KaTeX 渲染。
 
 ### 页面宽度与布局
 
@@ -372,6 +374,7 @@ npx playwright install chromium
 ```bash
 node scripts/verify-ui.mjs             # 核心 UI 与 Live Preview 渲染
 node scripts/verify-resize.mjs         # 大纲拖拽宽度
+node scripts/verify-outline.mjs        # 大纲搜索 / 折叠展开 / 公式 / 跳转定位 / >300 标题性能
 node scripts/verify-layout.mjs         # 页面宽度 / 对齐
 node scripts/verify-vscode-webview.mjs # 模拟 VS Code webview 的桥接协议（含撤销 / 主题 / 设置）
 node scripts/verify-extension.mjs      # mock vscode 加载扩展构建产物（含命令 / 配置 / 队列 / 保存）
@@ -387,7 +390,7 @@ node scripts/bench.mjs                 # 性能基准（P95）
 - `.github/workflows/ci.yml`：在 `main` 分支 push、Pull Request 与手动触发时运行。安装依赖与 Playwright Chromium 后依次执行版本一致性检查、Biome lint / 格式校验、两侧类型检查、Vitest 单测、`test:e2e`（构建并运行全部 verify-* 脚本），最后打包扩展并上传 `mdviewer-vsix` artifact（包含 `extension/mdviewer-*.vsix`）。
 - **CI 只负责校验与构建，不创建 tag，也不发布 Release**；每次发布由维护者手动完成并撰写发布说明。
 
-发版步骤（以 `<version>` 表示新版本号，如 `0.1.1`）：
+发版步骤（以 `<version>` 表示新版本号，如 `0.2.0`）：
 
 1. 同步版本号并更新 `extension/CHANGELOG.md`：
 

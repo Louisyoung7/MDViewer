@@ -1,6 +1,7 @@
 import "./style.css";
 import { redo, undo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
+import { EditorView } from "@codemirror/view";
 import { createEditor, type Mode } from "./editor";
 import { FileManager, readDraft } from "./file";
 import {
@@ -31,6 +32,9 @@ const outlineBody = document.getElementById("outline-body")!;
 const outlinePanel = document.getElementById("outline")!;
 const outlineResizer = document.getElementById("outline-resizer")!;
 const outlineBtn = document.getElementById("btn-outline")!;
+const outlineSearch = document.getElementById("outline-search") as HTMLInputElement;
+const outlineSearchClear = document.getElementById("outline-search-clear")!;
+const outlineToggleAllBtn = document.getElementById("outline-toggle-all")!;
 const mainEl = document.querySelector<HTMLElement>(".main")!;
 const statEl = document.getElementById("stat")!;
 const handle = document.getElementById("block-handle")!;
@@ -76,7 +80,7 @@ function showToast(message: string) {
   }, 1800);
 }
 
-const outline = new Outline(outlineBody, (line) => jumpToLine(line));
+const outline = new Outline(outlineBody, (line) => jumpToLine(line), syncOutlineToggleButton);
 
 const draft = vscodeApi ? null : readDraft();
 const initialDoc = vscodeApi ? "" : (draft?.content ?? SAMPLE);
@@ -122,12 +126,16 @@ function refreshOutline() {
   outline.setActiveLine(currentLine);
 }
 
+/** 点击大纲跳转时，标题停在视口约 30% 高度处（上方约 30%，下方约 70% 显示正文） */
+const OUTLINE_JUMP_TOP_RATIO = 0.3;
+
 function jumpToLine(line: number) {
   const state = view.state;
   const target = state.doc.line(Math.min(line, state.doc.lines));
+  const yMargin = Math.round(view.scrollDOM.clientHeight * OUTLINE_JUMP_TOP_RATIO);
   view.dispatch({
     selection: { anchor: target.from },
-    scrollIntoView: true,
+    effects: EditorView.scrollIntoView(target.from, { y: "start", yMargin }),
   });
   view.focus();
 }
@@ -244,6 +252,46 @@ if (!vscodeApi) {
 /* ---------------- 模式切换 ---------------- */
 modeLive.addEventListener("click", () => setMode("live"));
 modeSource.addEventListener("click", () => setMode("source"));
+
+/* ---------------- 大纲搜索过滤 / 全部折叠展开 ---------------- */
+function syncOutlineSearchUi() {
+  outlineSearchClear.hidden = outlineSearch.value.trim() === "";
+}
+
+outlineSearch.addEventListener("input", () => {
+  outline.setFilter(outlineSearch.value);
+  syncOutlineSearchUi();
+});
+
+outlineSearch.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (outlineSearch.value) {
+      outlineSearch.value = "";
+      outline.setFilter("");
+      syncOutlineSearchUi();
+      e.stopPropagation();
+    } else {
+      outlineSearch.blur();
+    }
+    e.preventDefault();
+  }
+});
+
+outlineSearchClear.addEventListener("click", () => {
+  outlineSearch.value = "";
+  outline.setFilter("");
+  syncOutlineSearchUi();
+  outlineSearch.focus();
+});
+
+outlineToggleAllBtn.addEventListener("click", () => outline.toggleAll());
+
+function syncOutlineToggleButton(allCollapsed: boolean) {
+  outlineToggleAllBtn.classList.toggle("all-collapsed", allCollapsed);
+  const label = allCollapsed ? "全部展开" : "全部折叠";
+  outlineToggleAllBtn.title = label;
+  outlineToggleAllBtn.setAttribute("aria-label", label);
+}
 
 /* ---------------- 侧栏显隐 / 宽度拖拽 ---------------- */
 outlineBtn.addEventListener("click", () => {

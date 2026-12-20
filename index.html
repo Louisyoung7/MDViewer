@@ -147,6 +147,40 @@
 
   <div class="main">
     <aside class="outline" id="outline">
+      <div class="outline-tools">
+        <div class="outline-search">
+          <svg class="outline-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            id="outline-search"
+            type="text"
+            placeholder="搜索标题…"
+            aria-label="搜索大纲标题"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="outline-search-clear" class="outline-search-clear" title="清空搜索" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12" />
+              <path d="M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+        <div class="outline-actions">
+          <button id="outline-toggle-all" class="outline-action" title="全部折叠" aria-label="全部折叠">
+            <svg class="outline-icon-collapse" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 7 5 5 5-5" />
+              <path d="m7 17 5-5 5 5" />
+            </svg>
+            <svg class="outline-icon-expand" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 12 5-5 5 5" />
+              <path d="m7 12 5 5 5-5" />
+            </svg>
+          </button>
+        </div>
+      </div>
       <div class="outline-body" id="outline-body"></div>
     </aside>
     <div
