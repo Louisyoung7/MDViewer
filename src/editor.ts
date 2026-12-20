@@ -27,6 +27,7 @@ import {
   setCodeBlockSettings as setCodeBlockSettingsEffect,
 } from "./code-block";
 import type { EditorHost } from "./host";
+import { createHtmlField } from "./html-block";
 import { markdownKeymap } from "./keymap";
 import { createLivePreview, tableField } from "./live-preview";
 import { mathClickHandler, mathField } from "./math";
@@ -67,6 +68,7 @@ export function createEditor(opts: CreateEditorOptions) {
   const liveExtensions = [
     createLivePreview(opts.host ?? {}),
     tableField,
+    createHtmlField({ host: opts.host }),
     tableClickHandler,
     mathField,
     mathClickHandler,

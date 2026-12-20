@@ -214,6 +214,7 @@ npm run dev                 # http://127.0.0.1:5173
 ### Live Preview 与表格
 
 - 渲染只是 decoration：标题、强调、行内代码、删除线、链接、图片、引用、分割线、列表与任务列表在非编辑态渲染，光标进入时露出源码；引用图片、独立 HTML `<img>`、块级公式、内联 SVG 与 Mermaid 在编辑态保留渲染（独占一行时源码在上、渲染在下，混排或行内片段紧跟源码）。
+- HTML 区块（如 README 头部的 `<div align="center">`、`<h1>`、`<p>`、徽章 `<img>` 与导航 `<a>`）：顶层连续且标签闭合的 HTML 块合并为一个区域，经标签 / 属性白名单重建 DOM 后整块渲染；点击区域后源码显示在上方可编辑、渲染继续显示在下方；文内锚点直接跳转，外链 `Ctrl/Cmd+点击` 走宿主打开，相对图片地址复用宿主资源解析；脚本、事件属性、`style` / `class` / `id`、表单控件与未知协议会被过滤。
 - 表格以可编辑 widget 呈现：单元格点击就地编辑，支持**粗体 / 斜体 / 行内代码 / 删除线 / 链接 / 行内公式**；`Tab` / `Shift+Tab` 在单元格间移动，Esc 取消编辑。
 - 悬停表头左侧或行左侧出现握柄：列菜单支持在左 / 右插入列、删除列、居左 / 居中 / 居右；行菜单支持在上 / 下方插入行与删除行。表格外的 `|` 外扩管道会被保留，编辑命令与渲染状态切换不会丢失单元格内容。
 
@@ -298,7 +299,7 @@ npm run dev                 # http://127.0.0.1:5173
 ### 技术栈
 
 - **编辑器内核**：CodeMirror 6、Lezer Markdown（GFM、Subscript、Superscript）
-- **渲染扩展**：KaTeX、Mermaid、DOMPurify、自研 SVG 清洗与 Shadow DOM 隔离
+- **渲染扩展**：KaTeX、Mermaid、DOMPurify、自研 SVG 清洗与 Shadow DOM 隔离、自研 HTML 白名单 DOM 重建
 - **构建与运行**：TypeScript、Vite、esbuild；VS Code `CustomTextEditorProvider` + webview 消息协议
 - **工具链**：Biome、Vitest、Playwright、`@vscode/vsce`
 
@@ -313,6 +314,7 @@ MDViewer/
 │   ├── math.ts              # KaTeX：行内公式扫描、块级公式 StateField、失败回退
 │   ├── mermaid.ts           # Mermaid：懒加载、串行队列与缓存、主题映射、错误回退
 │   ├── svg.ts               # 内联 SVG：解析、清洗、ID 前缀隔离、Shadow DOM 样式隔离
+│   ├── html-block.ts        # HTML 区块：相邻 HTMLBlock 合并、白名单清洗与整块渲染
 │   ├── preview-window.ts    # 图形独立预览窗口：缩放、拖拽、适应 / 100%
 │   ├── anchors.ts           # 标题锚点：GitHub 风格 slug 与 #anchor 解析
 │   ├── lazy-render.ts       # 重型渲染基础设施（懒加载 / 缓存 / 过期丢弃 / 失败回退）
@@ -480,7 +482,7 @@ Mermaid 与 KaTeX 都按需懒加载：文档中首次出现对应内容时才�
 ## 已知限制
 
 - 块拖拽重排、思维导图、导出 HTML / PDF 等按需规划，见 `ROADMAP.md`。
-- 内联 SVG 仅支持完整的 `<svg>...</svg>` 块或行内片段；任意其它 HTML 标签仍按源码显示。
+- 内联 SVG 仅支持完整的 `<svg>...</svg>` 块或行内片段；HTML 区块仅渲染顶层连续且容器标签闭合的 `HTMLBlock`（白名单标签与属性有限，脚本 / 表单等危险标签会被丢弃）；未闭合容器（如跨空行包含 Markdown 正文的 `<details>`）与不在白名单内的普通标签保持源码或不渲染。
 - 首屏仍包含 `@codemirror/language-data` 全量语言解析器（约 644KB 动态 chunk），后续按需拆分。
 
 ---
@@ -491,7 +493,7 @@ Mermaid 与 KaTeX 都按需懒加载：文档中首次出现对应内容时才�
 - [Lezer Markdown](https://github.com/lezer-parser/markdown) —— 增量 Markdown 语法解析
 - [KaTeX](https://katex.org/) —— 快速数学公式渲染
 - [Mermaid](https://mermaid.js.org/) —— 图表与流程图渲染
-- [DOMPurify](https://github.com/cure53/DOMPurify) —— SVG / HTML 安全清洗
+- [DOMPurify](https://github.com/cure53/DOMPurify) —— Mermaid SVG 安全清洗
 - [Vite](https://vite.dev/) / [Vitest](https://vitest.dev/) / [Playwright](https://playwright.dev/) / [Biome](https://biomejs.dev/) —— 构建、测试与代码质量工具
 
 ---

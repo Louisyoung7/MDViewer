@@ -110,9 +110,13 @@ const view = editor.view;
 attachImagePaste(view, { host: vscodeHost ?? {}, onStatus: showToast });
 
 // 独立模式初始光标放在第 2 行（空行），首屏保持干净的渲染态；
+// 文档以 HTML 区块开头时停在首行行首（区域边界不激活，保持 HTML 首屏渲染）；
 // VS Code 模式下光标由桥接在 init 时按上次状态/默认位置设置。
 if (!vscodeApi) {
-  const line = view.state.doc.line(Math.min(2, view.state.doc.lines));
+  const first = view.state.doc.line(1);
+  const line = view.state.doc.line(
+    Math.min(/^\s*</.test(first.text) ? 1 : 2, view.state.doc.lines),
+  );
   view.dispatch({ selection: { anchor: line.from } });
 }
 

@@ -211,6 +211,103 @@ export const editorTheme = EditorView.theme(
       fontStyle: "italic",
     },
 
+    // ---- HTML 区块（README 头部徽章 / 居中排版等）----
+    ".cm-md-html-block": {
+      display: "block",
+      boxSizing: "border-box",
+      width: "100%",
+      margin: "8px 0",
+      color: "var(--fg)",
+      lineHeight: "1.65",
+      whiteSpace: "normal",
+      overflowWrap: "break-word",
+      cursor: "text",
+    },
+    ".cm-md-html-block:empty": { display: "none" },
+    ".cm-md-html-below": { marginTop: "4px" },
+    ".cm-md-html-img": {
+      maxWidth: "100%",
+      height: "auto",
+      verticalAlign: "middle",
+      border: "0",
+    },
+    ".cm-md-html-link": { color: "var(--accent)", textDecoration: "none", cursor: "pointer" },
+    ".cm-md-html-link:hover": { textDecoration: "underline" },
+    ".cm-md-html-block h1, .cm-md-html-block h2, .cm-md-html-block h3, .cm-md-html-block h4, .cm-md-html-block h5, .cm-md-html-block h6":
+      {
+        margin: "0.55em 0 0.3em",
+        lineHeight: "1.32",
+        fontWeight: "600",
+        color: "var(--fg-strong)",
+      },
+    ".cm-md-html-block h1": { fontSize: "1.9em" },
+    ".cm-md-html-block h2": { fontSize: "1.55em" },
+    ".cm-md-html-block h3": { fontSize: "1.3em" },
+    ".cm-md-html-block h4": { fontSize: "1.12em" },
+    ".cm-md-html-block h5": { fontSize: "1em" },
+    ".cm-md-html-block h6": { fontSize: "0.92em", color: "var(--fg-dim)" },
+    ".cm-md-html-block p": { margin: "0.5em 0" },
+    ".cm-md-html-block img + img": { marginLeft: "4px" },
+    ".cm-md-html-block [align='center']": { textAlign: "center" },
+    ".cm-md-html-block [align='right']": { textAlign: "right" },
+    ".cm-md-html-block blockquote": {
+      margin: "0.55em 0",
+      paddingLeft: "12px",
+      borderLeft: "2px solid var(--quote-bar)",
+      color: "var(--quote-fg)",
+    },
+    ".cm-md-html-block code, .cm-md-html-block kbd": {
+      padding: "1px 5px",
+      borderRadius: "4px",
+      backgroundColor: "var(--code-bg)",
+      color: "var(--fg-strong)",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
+      fontSize: "0.9em",
+    },
+    ".cm-md-html-block pre": {
+      margin: "0.55em 0",
+      padding: "10px 12px",
+      borderRadius: "6px",
+      backgroundColor: "var(--code-bg)",
+      overflowX: "auto",
+    },
+    ".cm-md-html-block pre code": { padding: "0", backgroundColor: "transparent" },
+    ".cm-md-html-block ul, .cm-md-html-block ol": {
+      margin: "0.5em 0",
+      paddingLeft: "1.5em",
+    },
+    ".cm-md-html-block table": {
+      borderCollapse: "collapse",
+      maxWidth: "100%",
+      fontSize: "0.95em",
+    },
+    ".cm-md-html-block th, .cm-md-html-block td": {
+      border: "1px solid var(--table-border)",
+      padding: "6px 10px",
+    },
+    ".cm-md-html-block th": {
+      backgroundColor: "var(--panel-hover)",
+      fontWeight: "600",
+      color: "var(--fg-strong)",
+    },
+    ".cm-md-html-block hr": {
+      margin: "12px 0",
+      border: "0",
+      borderTop: "1px solid var(--table-border)",
+    },
+    ".cm-md-html-block details": { margin: "0.5em 0" },
+    ".cm-md-html-block summary": { cursor: "pointer", color: "var(--fg-strong)" },
+    ".cm-md-html-fallback": {
+      whiteSpace: "pre-wrap",
+      wordBreak: "break-word",
+      color: "var(--md-source-fg)",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
+      fontSize: "0.9em",
+      lineHeight: "1.6",
+    },
+
     // ---- 内联 SVG ----
     ".cm-md-svg": { cursor: "text", lineHeight: "1.3" },
     ".cm-md-svg-block": {
