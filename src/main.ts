@@ -1,24 +1,24 @@
 import "./style.css";
-import { undo, redo } from "@codemirror/commands";
+import { redo, undo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { createEditor, type Mode } from "./editor";
-import { attachImagePaste } from "./image-paste";
 import { FileManager, readDraft } from "./file";
-import { extractHeadings, Outline } from "./outline";
-import { SAMPLE, stressDoc } from "./sample";
-import { getMermaidRenderStats, resetMermaidRenderStats } from "./mermaid";
-import type { EditorSettings } from "./protocol";
-import { createVsCodeHost, getVsCodeApi, VsCodeBridge } from "./vscode-bridge";
 import {
+  cycleHeading,
+  exportMarkdown,
+  insertBlock,
+  insertLink,
+  insertTable,
   toggleInline,
   toggleLinePrefix,
-  cycleHeading,
-  insertLink,
-  insertBlock,
-  insertTable,
-  exportMarkdown,
 } from "./format";
+import { attachImagePaste } from "./image-paste";
+import { getMermaidRenderStats, resetMermaidRenderStats } from "./mermaid";
+import { extractHeadings, Outline } from "./outline";
+import type { EditorSettings } from "./protocol";
+import { SAMPLE, stressDoc } from "./sample";
 import { commitActiveTableCell, configureTableCommands, openTableMenu } from "./table";
+import { createVsCodeHost, getVsCodeApi, VsCodeBridge } from "./vscode-bridge";
 
 const editorWrap = document.getElementById("editor")!;
 const outlineBody = document.getElementById("outline-body")!;
@@ -268,7 +268,10 @@ function readSavedOutlineWidth(): number | null {
   let raw: unknown;
   if (vscodeApi) {
     const state = vscodeApi.getState();
-    raw = state && typeof state === "object" ? (state as { outlineWidth?: unknown }).outlineWidth : undefined;
+    raw =
+      state && typeof state === "object"
+        ? (state as { outlineWidth?: unknown }).outlineWidth
+        : undefined;
   } else {
     try {
       raw = localStorage.getItem(OUTLINE_STORAGE_KEY);
@@ -285,7 +288,10 @@ function saveOutlineWidth(width: number) {
     if (bridge) bridge.setPersistedState({ outlineWidth: width });
     else {
       const state = vscodeApi.getState();
-      vscodeApi.setState({ ...(state && typeof state === "object" ? state : {}), outlineWidth: width });
+      vscodeApi.setState({
+        ...(state && typeof state === "object" ? state : {}),
+        outlineWidth: width,
+      });
     }
     return;
   }
@@ -456,7 +462,8 @@ function readSavedEditorLayout(): Partial<EditorLayout> {
   }
   const out: Partial<EditorLayout> = {};
   if (rawMode === "auto" || rawMode === "fixed") out.widthMode = rawMode;
-  const numericWidth = typeof rawWidth === "string" && rawWidth.trim() !== "" ? Number(rawWidth) : rawWidth;
+  const numericWidth =
+    typeof rawWidth === "string" && rawWidth.trim() !== "" ? Number(rawWidth) : rawWidth;
   if (typeof numericWidth === "number" && Number.isFinite(numericWidth) && numericWidth > 0) {
     out.width = clampEditorWidth(numericWidth);
   }
@@ -481,7 +488,11 @@ function saveEditorLayout() {
   try {
     localStorage.setItem(
       EDITOR_LAYOUT_STORAGE_KEY,
-      JSON.stringify({ widthMode: editorLayout.widthMode, width: editorLayout.width, align: editorLayout.align }),
+      JSON.stringify({
+        widthMode: editorLayout.widthMode,
+        width: editorLayout.width,
+        align: editorLayout.align,
+      }),
     );
   } catch {
     /* 隐私模式等不可写场景：仅本次会话生效 */
@@ -574,7 +585,6 @@ widthInput.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !layoutMenu.hidden) layoutMenu.hidden = true;
 });
-
 
 document.getElementById("btn-reset")!.addEventListener("click", () => resetToSample());
 document.getElementById("btn-open")!.addEventListener("click", () => fileManager?.requestOpen());
@@ -705,7 +715,8 @@ bhAdd.addEventListener("click", () => {
 });
 
 // 暴露到 window 方便调试 / 自动化验证
-(window as unknown as { __editor: typeof editor; __vscodeBridge: VsCodeBridge | null }).__editor = editor;
+(window as unknown as { __editor: typeof editor; __vscodeBridge: VsCodeBridge | null }).__editor =
+  editor;
 (window as unknown as { __vscodeBridge: VsCodeBridge | null }).__vscodeBridge = bridge;
 (
   window as unknown as {
@@ -713,6 +724,5 @@ bhAdd.addEventListener("click", () => {
     __mdMermaidReset: typeof resetMermaidRenderStats;
   }
 ).__mdMermaidStats = getMermaidRenderStats;
-(
-  window as unknown as { __mdMermaidReset: typeof resetMermaidRenderStats }
-).__mdMermaidReset = resetMermaidRenderStats;
+(window as unknown as { __mdMermaidReset: typeof resetMermaidRenderStats }).__mdMermaidReset =
+  resetMermaidRenderStats;

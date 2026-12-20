@@ -256,8 +256,7 @@ export class FileManager {
   private attachDrop(): void {
     const container = this.opts.view.dom;
     let depth = 0;
-    const hasFiles = (e: DragEvent) =>
-      Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
     container.addEventListener("dragenter", (e) => {
       if (!hasFiles(e)) return;

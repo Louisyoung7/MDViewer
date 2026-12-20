@@ -13,11 +13,7 @@ export function toggleInline(view: EditorView, marker: string) {
     const after = state.sliceDoc(r.to, Math.min(state.doc.length, r.to + marker.length));
 
     // 1) 选区本身包含了成对标记：剥掉首尾标记
-    if (
-      text.length >= marker.length * 2 &&
-      text.startsWith(marker) &&
-      text.endsWith(marker)
-    ) {
+    if (text.length >= marker.length * 2 && text.startsWith(marker) && text.endsWith(marker)) {
       const inner = text.slice(marker.length, text.length - marker.length);
       return {
         changes: { from: r.from, to: r.to, insert: inner },
@@ -47,10 +43,7 @@ export function toggleInline(view: EditorView, marker: string) {
     // 4) 普通包裹
     return {
       changes: { from: r.from, to: r.to, insert: marker + text + marker },
-      range: EditorSelection.range(
-        r.from + marker.length,
-        r.from + marker.length + text.length,
-      ),
+      range: EditorSelection.range(r.from + marker.length, r.from + marker.length + text.length),
     };
   });
 

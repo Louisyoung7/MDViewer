@@ -8,8 +8,8 @@
  * - 语法保守：货币 `$5`、空格贴边、转义 `\$`、行内代码 / 代码块 / URL 内的 `$` 都不误判。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
-import { StateField, type EditorState, type Range } from "@codemirror/state";
+import { type EditorState, type Range, StateField } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { LazyRenderer } from "./lazy-render";
 
 type KatexModule = typeof import("katex");
@@ -71,15 +71,11 @@ export class MathWidget extends WidgetType {
     super();
   }
   eq(other: MathWidget) {
-    return (
-      other.tex === this.tex && other.display === this.display && other.raw === this.raw
-    );
+    return other.tex === this.tex && other.display === this.display && other.raw === this.raw;
   }
   toDOM() {
     const el = document.createElement(this.display ? "div" : "span");
-    el.className = this.display
-      ? "cm-md-math cm-md-math-block"
-      : "cm-md-math cm-md-math-inline";
+    el.className = this.display ? "cm-md-math cm-md-math-block" : "cm-md-math cm-md-math-inline";
     renderMathInto(el, this.tex, this.display, this.raw);
     return el;
   }
@@ -173,7 +169,20 @@ export interface MathBlock {
   raw: string;
 }
 
-/** 行级扫描 `$$...$$` 块，跳过围栏 / 缩进代码块；空行会终止未闭合块，避免吞掉后文 */
+/** 去掉 Markdown 引用前缀（`>` / `>>`）后再按 TeX 解析，使引用块里的块级公式可用 */
+function stripMathQuote(text: string): string {
+  return text.replace(/^\s*(?:>\s?)+/, "").trim();
+}
+
+/** 查找行内最后一个未转义的 `$$`：闭合符可在行首、行尾或行中（后接 `\tag` 等） */
+function lastDollarPair(text: string): number {
+  for (let i = text.length - 2; i >= 0; i--) {
+    if (text[i] === "$" && text[i + 1] === "$" && !isEscaped(text, i)) return i;
+  }
+  return -1;
+}
+
+/** 行级扫描 `$$...$$` 块，跳过围栏 / 缩进代码块；允许少量空行，但不会吞掉后续章节 */
 function parseMathBlocks(state: EditorState): MathBlock[] {
   const { doc } = state;
   const tree = ensureSyntaxTree(state, doc.length, 200) ?? syntaxTree(state);
@@ -192,7 +201,7 @@ function parseMathBlocks(state: EditorState): MathBlock[] {
   let n = 1;
   while (n <= doc.lines) {
     const line = doc.line(n);
-    const trimmed = line.text.trim();
+    const trimmed = stripMathQuote(line.text);
     if (!trimmed.startsWith("$$") || inCode(line.from)) {
       n++;
       continue;
@@ -213,15 +222,23 @@ function parseMathBlocks(state: EditorState): MathBlock[] {
       }
     }
 
-    // 多行 `$$` 开、`$$` 闭
+    // 多行 `$$` 开、`$$` 闭；闭合符可在行首或行尾，行内允许空行
     let close = -1;
+    let blankRun = 0;
     for (let m = n + 1; m <= Math.min(doc.lines, n + 400); m++) {
-      const lt = doc.line(m).text.trim();
-      if (lt.endsWith("$$") && !isEscaped(lt, lt.length - 2)) {
+      const lt = stripMathQuote(doc.line(m).text);
+      if (!lt) {
+        // 允许公式上下留白 / 分段，但连续空行过多就不再吞掉后文
+        if (++blankRun > 2) break;
+        continue;
+      }
+      blankRun = 0;
+      // 未闭合的 `$$` 不应吃掉后续标题或代码围栏
+      if (/^(```|~~~)/.test(lt) || /^#{1,6}\s/.test(lt)) break;
+      if (lastDollarPair(lt) >= 0) {
         close = m;
         break;
       }
-      if (lt === "") break;
     }
     if (close === -1) {
       n++;
@@ -230,12 +247,15 @@ function parseMathBlocks(state: EditorState): MathBlock[] {
 
     const openRest = trimmed.slice(2);
     const closeLine = doc.line(close);
-    const closeText = closeLine.text.trim();
-    const closeHead = closeText.slice(0, -2);
+    const closeText = stripMathQuote(closeLine.text);
+    const closeAt = lastDollarPair(closeText);
+    const closeHead = (
+      closeAt >= 0 ? `${closeText.slice(0, closeAt)} ${closeText.slice(closeAt + 2)}` : closeText
+    ).trim();
     const parts: string[] = [];
     if (openRest.trim()) parts.push(openRest);
-    for (let m = n + 1; m < close; m++) parts.push(doc.line(m).text);
-    if (closeHead.trim()) parts.push(closeHead);
+    for (let m = n + 1; m < close; m++) parts.push(stripMathQuote(doc.line(m).text));
+    if (closeHead) parts.push(closeHead);
     const tex = parts.join("\n").trim();
     if (tex) {
       blocks.push({
@@ -295,7 +315,11 @@ function buildMathDeco(blocks: MathBlock[], active: boolean[]): DecorationSet {
   return Decoration.set(out, true);
 }
 
-function rebuildMath(blocks: MathBlock[], state: EditorState, active = computeActive(blocks, state)): MathState {
+function rebuildMath(
+  blocks: MathBlock[],
+  state: EditorState,
+  active = computeActive(blocks, state),
+): MathState {
   return { blocks, deco: buildMathDeco(blocks, active), active };
 }
 

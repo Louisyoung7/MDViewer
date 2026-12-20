@@ -14,8 +14,7 @@ interface TreeNode extends Heading {
   children: TreeNode[];
 }
 
-const CHEVRON_SVG =
-  '<svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>';
+const CHEVRON_SVG = '<svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>';
 
 /** 从语法树提取所有标题 —— 只遍历标题节点，开销与文档大小线性但极轻 */
 export function extractHeadings(state: EditorState): Heading[] {

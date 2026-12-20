@@ -1,7 +1,8 @@
-import { chromium } from "playwright";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
+import { chromium } from "playwright";
+import { ensureDevServer } from "./lib/harness.mjs";
 
 /**
  * 性能基线：在浏览器里真实 dispatch，统计各交互的同步耗时分布。
@@ -9,6 +10,8 @@ import { extname, join, resolve, sep } from "node:path";
  * 结果同时打印并写入 /tmp/mdviewer-bench-<label>.json
  */
 const label = process.argv[2] ?? "run";
+const server = await ensureDevServer();
+const DEV_URL = server.url;
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
 
@@ -18,7 +21,7 @@ page.on("console", (m) => {
   if (m.type() === "error") errors.push("CONSOLE: " + m.text());
 });
 
-await page.goto("http://127.0.0.1:5173/", { waitUntil: "networkidle" });
+await page.goto(DEV_URL, { waitUntil: "networkidle" });
 await page.waitForTimeout(400);
 
 /** 在页面内按目标行数构造含标题、列表、代码块、表格的文档 */
@@ -31,7 +34,9 @@ async function runDoc(lines) {
     while (ln < targetLines) {
       parts.push(`## 章节 ${i}`);
       parts.push("");
-      parts.push(`这是第 ${i} 段，包含 **粗体**、*斜体* 和 \`inline\` 以及 [链接](https://example.com/${i})。`);
+      parts.push(
+        `这是第 ${i} 段，包含 **粗体**、*斜体* 和 \`inline\` 以及 [链接](https://example.com/${i})。`,
+      );
       parts.push("");
       ln += 4;
       if (i % 25 === 0) {
@@ -88,7 +93,10 @@ async function runDoc(lines) {
     let pos = Math.max(viewport.from + 10, Math.min(viewport.to - 10, viewport.from + 200));
     for (let i = 0; i < 30; i++) {
       const t = time(() => {
-        v.dispatch({ changes: { from: pos, to: pos, insert: "x" }, selection: { anchor: pos + 1 } });
+        v.dispatch({
+          changes: { from: pos, to: pos, insert: "x" },
+          selection: { anchor: pos + 1 },
+        });
       });
       typing.push(t);
       pos++;
@@ -106,9 +114,7 @@ async function runDoc(lines) {
     const scroll = [];
     for (let i = 1; i <= 25; i++) {
       const target = Math.floor((v.state.doc.length * i) / 26);
-      scroll.push(
-        time(() => v.dispatch({ selection: { anchor: target }, scrollIntoView: true })),
-      );
+      scroll.push(time(() => v.dispatch({ selection: { anchor: target }, scrollIntoView: true })));
     }
 
     // 4) 模式切换：Live -> Source -> Live
@@ -161,7 +167,10 @@ result.tableLarge = await page.evaluate(async () => {
   }
   const docText = `# 大表格\n\n${rows.join("\n")}\n\n尾部正文\n`;
   const t0 = performance.now();
-  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: docText }, selection: { anchor: 0 } });
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: docText },
+    selection: { anchor: 0 },
+  });
   const setDocMs = performance.now() - t0;
 
   const pos = v.state.doc.toString().indexOf("行1");
@@ -205,7 +214,10 @@ result.tableLarge = await page.evaluate(async () => {
 /* ---------------- Mermaid：首次渲染 / 缓存命中渲染 ---------------- */
 result.mermaidDev = await page.evaluate(async () => {
   const v = window.__editor.view;
-  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "# M\n" }, selection: { anchor: 0 } });
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: "# M\n" },
+    selection: { anchor: 0 },
+  });
   await new Promise((r) => setTimeout(r, 200));
   window.__mdMermaidReset();
   const waitRenderedCount = (count) =>
@@ -218,7 +230,9 @@ result.mermaidDev = await page.evaluate(async () => {
           blocks.length >= count &&
           blocks
             .slice(0, count)
-            .every((b) => b.dataset.mermaidState === "rendered" || b.dataset.mermaidState === "error");
+            .every(
+              (b) => b.dataset.mermaidState === "rendered" || b.dataset.mermaidState === "error",
+            );
         if (ok) resolveWait(performance.now() - start);
         else if (performance.now() > deadline) reject(new Error("mermaid timeout"));
         else requestAnimationFrame(check);
@@ -227,13 +241,19 @@ result.mermaidDev = await page.evaluate(async () => {
     });
   const doc1 = "# M\n\n```mermaid\nflowchart LR\n  A[首次] --> B[渲染]\n```\n";
   const t0 = performance.now();
-  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc1 }, selection: { anchor: 0 } });
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: doc1 },
+    selection: { anchor: 0 },
+  });
   await waitRenderedCount(1);
   const firstRenderMs = performance.now() - t0;
   const statsAfterFirst = window.__mdMermaidStats();
   const doc2 = `${doc1}\n\`\`\`mermaid\nflowchart LR\n  C[缓存命中] --> D[图表]\n\`\`\`\n`;
   const t1 = performance.now();
-  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc2 }, selection: { anchor: 0 } });
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: doc2 },
+    selection: { anchor: 0 },
+  });
   await waitRenderedCount(2);
   const secondRenderMs = performance.now() - t1;
   const statsAfterSecond = window.__mdMermaidStats();
@@ -249,7 +269,7 @@ result.mermaidDev = await page.evaluate(async () => {
 {
   const p = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   const t0 = Date.now();
-  await p.goto("http://127.0.0.1:5173/", { waitUntil: "domcontentloaded" });
+  await p.goto(DEV_URL, { waitUntil: "domcontentloaded" });
   await p.waitForFunction(() => !!window.__editor && !!document.querySelector(".cm-content"));
   await p.evaluate(() => window.__editor.view.focus());
   await p.keyboard.type("x");
@@ -291,7 +311,11 @@ async function measureBuiltBundle() {
       const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
       const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
       const full = resolve(distDir, rel);
-      if ((full !== distDir && !full.startsWith(distDir + sep)) || !existsSync(full) || !statSync(full).isFile()) {
+      if (
+        (full !== distDir && !full.startsWith(distDir + sep)) ||
+        !existsSync(full) ||
+        !statSync(full).isFile()
+      ) {
         res.statusCode = 404;
         res.end("not found");
         return;
@@ -322,7 +346,10 @@ async function measureBuiltBundle() {
       const v = window.__editor.view;
       const doc = "# M\n\n```mermaid\nflowchart LR\n  A[冷启动] --> B[Mermaid 图表]\n```\n";
       const start = performance.now();
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc }, selection: { anchor: 0 } });
+      v.dispatch({
+        changes: { from: 0, to: v.state.doc.length, insert: doc },
+        selection: { anchor: 0 },
+      });
       await new Promise((resolveWait, reject) => {
         const deadline = performance.now() + 20000;
         const check = () => {
@@ -392,3 +419,4 @@ const out = `/tmp/mdviewer-bench-${label}.json`;
 writeFileSync(out, JSON.stringify(result, null, 2));
 console.log(`\nsaved: ${out}`);
 await browser.close();
+await server.close();

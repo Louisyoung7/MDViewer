@@ -1,5 +1,8 @@
 import { chromium } from "playwright";
+import { createChecks, ensureDevServer } from "./lib/harness.mjs";
 
+const server = await ensureDevServer();
+const URL = server.url;
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
 
@@ -9,7 +12,7 @@ page.on("console", (m) => {
   if (m.type() === "error") errors.push("CONSOLE: " + m.text());
 });
 
-await page.goto("http://127.0.0.1:5173/", { waitUntil: "networkidle" });
+await page.goto(URL, { waitUntil: "networkidle" });
 await page.waitForTimeout(500);
 
 const report = {};
@@ -68,11 +71,15 @@ report.outlineCollapse = { beforeHidden, afterHidden, ok: afterHidden === before
 await page.locator(".otree-chevron:not(.empty)").nth(1).click();
 await page.waitForTimeout(150);
 
-await page.locator(".otree-label").filter({ hasText: /^行内元素$/ }).click();
+await page
+  .locator(".otree-label")
+  .filter({ hasText: /^行内元素$/ })
+  .click();
 await page.waitForTimeout(200);
 report.outlineJump = await page.evaluate(() => ({
   active: document.querySelector(".otree-row.active .otree-label")?.textContent,
-  cursorLine: window.__editor.view.state.doc.lineAt(window.__editor.view.state.selection.main.head).number,
+  cursorLine: window.__editor.view.state.doc.lineAt(window.__editor.view.state.selection.main.head)
+    .number,
 }));
 
 // --- 工具栏：粗体 + 撤销 ---
@@ -82,9 +89,13 @@ await page.evaluate(() => {
   v.dispatch({ selection: { anchor: idx, head: idx + "渲染态".length } });
 });
 await page.click('[data-format="bold"]');
-report.bold = await page.evaluate(() => window.__editor.view.state.doc.toString().includes("**渲染态**"));
+report.bold = await page.evaluate(() =>
+  window.__editor.view.state.doc.toString().includes("**渲染态**"),
+);
 await page.click('[data-format="undo"]');
-report.undo = await page.evaluate(() => !window.__editor.view.state.doc.toString().includes("**渲染态**"));
+report.undo = await page.evaluate(
+  () => !window.__editor.view.state.doc.toString().includes("**渲染态**"),
+);
 
 // --- 源码模式切换 ---
 await page.click("#mode-source");
@@ -101,61 +112,22 @@ report.liveMode = await page.evaluate(() => ({
   tables: document.querySelectorAll(".cm-md-table").length,
   tablesVisible: document.querySelectorAll(".cm-md-table th").length,
   langBadges: [...document.querySelectorAll(".cm-md-lang-badge")].map((e) => e.textContent),
-  fences: [...document.querySelectorAll(".cm-line")].filter((l) => l.textContent.includes("```")).length,
+  fences: [...document.querySelectorAll(".cm-line")].filter((l) => l.textContent.includes("```"))
+    .length,
 }));
 
 // --- 设置菜单 ---
 await page.click("#btn-settings");
 report.menuOpen = await page.evaluate(() => !document.getElementById("settings-menu").hidden);
-
-// --- 滚动到表格截图 ---
 await page.evaluate(() => {
   document.getElementById("settings-menu").hidden = true;
-  const table = document.querySelector(".cm-md-table");
-  table?.scrollIntoView({ block: "center" });
 });
-await page.waitForTimeout(300);
-report.tableStyle = await page.evaluate(() => {
-  const th = document.querySelector(".cm-md-table th");
-  const td = document.querySelector(".cm-md-table td");
-  if (!th) return null;
-  return {
-    border: getComputedStyle(td).borderTopColor,
-    thBg: getComputedStyle(th).backgroundColor,
-    width: Math.round(document.querySelector(".cm-md-table").getBoundingClientRect().width),
-  };
-});
-await page.screenshot({ path: "scripts/ui-table.png" });
-
-// 表格内编辑 -> 离开后 widget 反映最新内容
-const tableEdit = await page.evaluate(() => {
-  const v = window.__editor.view;
-  const doc = v.state.doc.toString();
-  const idx = doc.indexOf("C++");
-  v.dispatch({ changes: { from: idx, to: idx, insert: "NEW " }, selection: { anchor: idx + 4 } });
-  return { idx };
-});
-await page.waitForTimeout(150);
-const tableWhileEditing = await page.evaluate(
-  () => document.querySelectorAll(".cm-md-table").length,
-);
-await page.evaluate(() => {
-  const v = window.__editor.view;
-  v.dispatch({ selection: { anchor: 0 } });
-});
-await page.waitForTimeout(200);
-report.tableEdit = await page.evaluate(() => ({
-  whileEditingWidgets: 0,
-  cells: [...document.querySelectorAll(".cm-md-table td")].map((e) => e.textContent),
-}));
-report.tableEdit.whileEditingWidgets = tableWhileEditing;
-report.tableEdit.ok = report.tableEdit.cells.some((t) => t.includes("NEW C++"));
-void tableEdit;
 
 /* ================= 表格增强 M7：内联格式 / Tab 导航 / 行列命令 ================= */
 {
   const tableDoc = [
-    "# 表格增强", "",
+    "# 表格增强",
+    "",
     "| 名称 | 值 | 备注 |",
     "| :--- | :---: | ---: |",
     "| **粗体** | `code` | [链接](https://example.com) |",
@@ -166,7 +138,10 @@ void tableEdit;
   ].join("\n");
   await page.evaluate((text) => {
     const v = window.__editor.view;
-    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: { anchor: 0 } });
+    v.dispatch({
+      changes: { from: 0, to: v.state.doc.length, insert: text },
+      selection: { anchor: 0 },
+    });
   }, tableDoc);
   await page.waitForTimeout(550); // KaTeX 首次加载是异步的
 
@@ -178,8 +153,13 @@ void tableEdit;
     em: document.querySelectorAll(".cm-md-table em").length,
     code: document.querySelectorAll(".cm-md-table code").length,
     del: document.querySelectorAll(".cm-md-table del").length,
-    links: [...document.querySelectorAll(".cm-md-table a")].map((a) => ({ text: a.textContent, href: a.getAttribute("href") })),
-    aligns: [...document.querySelectorAll(".cm-md-table th")].map((e) => getComputedStyle(e).textAlign),
+    links: [...document.querySelectorAll(".cm-md-table a")].map((a) => ({
+      text: a.textContent,
+      href: a.getAttribute("href"),
+    })),
+    aligns: [...document.querySelectorAll(".cm-md-table th")].map(
+      (e) => getComputedStyle(e).textAlign,
+    ),
     tools: document.querySelectorAll(".cm-md-table-tools-btn").length,
   }));
 
@@ -208,7 +188,9 @@ void tableEdit;
     text: document.querySelector(".cm-md-table-cell-editor")?.textContent,
   }));
   await page.keyboard.press("Shift+Tab");
-  const shiftEditor = await page.evaluate(() => document.querySelector(".cm-md-table-cell-editor")?.textContent);
+  const shiftEditor = await page.evaluate(
+    () => document.querySelector(".cm-md-table-cell-editor")?.textContent,
+  );
 
   // Enter 提交：写回源码、表格仍渲染、其它格公式保留
   await page.locator(".cm-md-table-cell-editor").fill("就地编辑值");
@@ -255,7 +237,9 @@ void tableEdit;
   await page.waitForTimeout(150);
   const sourceMode = await page.evaluate(() => ({
     tables: document.querySelectorAll(".cm-md-table").length,
-    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) => l.textContent.includes("| 名称 |")),
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+      l.textContent.includes("| 名称 |"),
+    ),
   }));
   await page.click("#mode-live");
   await page.waitForTimeout(150);
@@ -268,17 +252,30 @@ void tableEdit;
   report.tableEnhance = {
     inline,
     mathRendered: inline.katex === 3 && inline.mathErrors === 0,
-    clickEditsInPlace: editing.tables === 1 && editing.editors === 1 &&
-      editing.editorText === "`code`" && editing.otherKatex === 3 && editing.otherStrong === 1 && editing.tools === 1,
-    tabMovesEditor: tabEditor.editors === 1 && tabEditor.text !== editing.editorText &&
+    clickEditsInPlace:
+      editing.tables === 1 &&
+      editing.editors === 1 &&
+      editing.editorText === "`code`" &&
+      editing.otherKatex === 3 &&
+      editing.otherStrong === 1 &&
+      editing.tools === 1,
+    tabMovesEditor:
+      tabEditor.editors === 1 &&
+      tabEditor.text !== editing.editorText &&
       shiftEditor === editing.editorText,
-    commitWritesSource: committed.tables === 1 && committed.editors === 0 &&
-      committed.docLine.includes("就地编辑值") && committed.strong === 1 && committed.katex === 3,
+    commitWritesSource:
+      committed.tables === 1 &&
+      committed.editors === 0 &&
+      committed.docLine.includes("就地编辑值") &&
+      committed.strong === 1 &&
+      committed.katex === 3,
     commandDuringEdit: afterCmd.tables === 1 && afterCmd.lines === beforeCmd.split("\n").length + 1,
     sourceModeShowsMarkdown: sourceMode.tables === 0 && sourceMode.sourceVisible,
-    colAdded: afterCol.split("\n")[2].split("|").length > afterCmd.doc.split("\n")[2].split("|").length,
+    colAdded:
+      afterCol.split("\n")[2].split("|").length > afterCmd.doc.split("\n")[2].split("|").length,
     alignedCenter: afterAlign.includes(":---:"),
-    colDeleted: afterColDelete.split("\n")[2].split("|").length < afterCol.split("\n")[2].split("|").length,
+    colDeleted:
+      afterColDelete.split("\n")[2].split("|").length < afterCol.split("\n")[2].split("|").length,
     rowDeleted: afterRowDelete.split("\n").length < afterColDelete.split("\n").length,
     undoRestored: afterUndo !== afterRowDelete,
     restored,
@@ -290,21 +287,28 @@ void tableEdit;
   const setDoc = async (text) => {
     await page.evaluate((t) => {
       const v = window.__editor.view;
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: 0 } });
+      v.dispatch({
+        changes: { from: 0, to: v.state.doc.length, insert: t },
+        selection: { anchor: 0 },
+      });
     }, text);
     await page.waitForTimeout(450);
   };
   const getDoc = () => page.evaluate(() => window.__editor.view.state.doc.toString());
 
   // 省略首尾管道符的合法 GFM 表格：列操作后首尾列内容必须保留
-  await setDoc([
-    "# 表格握柄", "",
-    "名称 | 值 | 备注",
-    "--- | :---: | ---",
-    "A | a | x",
-    "B | b | y",
-    "", "尾部正文",
-  ].join("\n"));
+  await setDoc(
+    [
+      "# 表格握柄",
+      "",
+      "名称 | 值 | 备注",
+      "--- | :---: | ---",
+      "A | a | x",
+      "B | b | y",
+      "",
+      "尾部正文",
+    ].join("\n"),
+  );
   const handles = await page.evaluate(() => ({
     col: document.querySelectorAll(".cm-md-table-col-handle").length,
     row: document.querySelectorAll(".cm-md-table-row-handle").length,
@@ -324,19 +328,24 @@ void tableEdit;
   await page.click('[data-table-action="col-right"]');
   await page.waitForTimeout(200);
   const afterColHandle = await getDoc();
-  const noOuterPreserved = afterColHandle.includes("| A | a |    | x |") &&
+  const noOuterPreserved =
+    afterColHandle.includes("| A | a |    | x |") &&
     afterColHandle.includes("| B | b |    | y |") &&
     afterColHandle.includes("| --- | :---: | --- | --- |");
 
   // 行握柄：无需先点单元格，整行插入且原内容不丢
-  await setDoc([
-    "# 表格握柄", "",
-    "| A | B |",
-    "| --- | --- |",
-    "| a1 | b1 |",
-    "| a2 | b2 |",
-    "", "尾部正文",
-  ].join("\n"));
+  await setDoc(
+    [
+      "# 表格握柄",
+      "",
+      "| A | B |",
+      "| --- | --- |",
+      "| a1 | b1 |",
+      "| a2 | b2 |",
+      "",
+      "尾部正文",
+    ].join("\n"),
+  );
   await page.locator('.cm-md-table-row-handle[data-row="2"]').hover();
   await page.waitForTimeout(220);
   const rowHandleOpacity = await page.evaluate(
@@ -350,7 +359,8 @@ void tableEdit;
   await page.click('[data-table-action="row-above"]');
   await page.waitForTimeout(200);
   const afterRowHandle = await getDoc();
-  const rowHandleOk = afterRowHandle.includes("| a1 | b1 |") &&
+  const rowHandleOk =
+    afterRowHandle.includes("| a1 | b1 |") &&
     afterRowHandle.includes("| a2 | b2 |") &&
     afterRowHandle.split("\n").length === 9;
 
@@ -377,10 +387,13 @@ void tableEdit;
     col: document.querySelectorAll(".cm-md-table-col-handle").length,
     row: document.querySelectorAll(".cm-md-table-row-handle").length,
   }));
-  const editThenHandleOk = afterEditCol.includes("|    | 编辑中 | b1 |") &&
+  const editThenHandleOk =
+    afterEditCol.includes("|    | 编辑中 | b1 |") &&
     afterEditCol.includes("|    | a2 | b2 |") &&
-    handlesAfterEditCol.col === 3 && handlesAfterEditCol.row === 3 &&
-    menuWhileEdit?.kind === "col" && menuWhileEdit.rect.width > 0;
+    handlesAfterEditCol.col === 3 &&
+    handlesAfterEditCol.row === 3 &&
+    menuWhileEdit?.kind === "col" &&
+    menuWhileEdit.rect.width > 0;
 
   // Esc 取消单元格编辑后握柄恢复
   await setDoc(["# T", "", "| A | B |", "| --- | --- |", "| a1 | b1 |", "", "尾"].join("\n"));
@@ -426,7 +439,8 @@ void tableEdit;
     checks: {
       handlesMounted: handles.col === 3 && handles.row === 2,
       colHandleRevealsOnHover: Number(colHandleOpacity) > 0.9,
-      colMenuSpecific: colMenu.kind === "col" &&
+      colMenuSpecific:
+        colMenu.kind === "col" &&
         colMenu.items.join(",") === "在左边插入一列,在右边插入一列,删除列,居左,居中,居右" &&
         colMenu.active === "居中",
       noOuterPipesPreserved: noOuterPreserved,
@@ -489,6 +503,13 @@ await page.evaluate(() => {
     window.__opened.push(args[0]);
     return null;
   };
+});
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  v.scrollDOM.scrollTop = 0;
+});
+await page.waitForTimeout(250);
+await page.evaluate(() => {
   const linkEl = [...document.querySelectorAll(".cm-md-link")].find((e) =>
     e.textContent.includes("链接"),
   );
@@ -574,9 +595,7 @@ await page.evaluate(() => {
   v.focus();
 });
 await page.click('[data-format="bold"]');
-report.unwrapSelection = await page.evaluate(() =>
-  window.__editor.view.state.doc.toString(),
-);
+report.unwrapSelection = await page.evaluate(() => window.__editor.view.state.doc.toString());
 
 await page.evaluate(() => {
   const v = window.__editor.view;
@@ -589,9 +608,7 @@ await page.evaluate(() => {
   v.focus();
 });
 await page.click('[data-format="bold"]');
-report.multiSelectionBold = await page.evaluate(() =>
-  window.__editor.view.state.doc.toString(),
-);
+report.multiSelectionBold = await page.evaluate(() => window.__editor.view.state.doc.toString());
 
 /* ================= 新增：文件闭环 ================= */
 await page.click("#btn-reset");
@@ -605,9 +622,9 @@ await page.waitForTimeout(400);
 report.dirtyState = await page.evaluate(() => ({
   dirtyVisible: !document.getElementById("dirty-dot").hidden,
   titleHasDot: document.title.startsWith("• "),
-  draftSaved: (JSON.parse(localStorage.getItem("mdviewer:draft:v1") || "{}").content || "").startsWith(
-    "DRAFT ",
-  ),
+  draftSaved: (
+    JSON.parse(localStorage.getItem("mdviewer:draft:v1") || "{}").content || ""
+  ).startsWith("DRAFT "),
 }));
 
 await page.click("#btn-reset");
@@ -622,12 +639,16 @@ report.openFile = await page.evaluate(() => ({
   name: document.getElementById("doc-name").textContent,
   dirtyHidden: document.getElementById("dirty-dot").hidden,
   docStart: window.__editor.view.state.doc.toString().slice(0, 20),
-  toast: document.getElementById("toast").hidden ? null : document.getElementById("toast").textContent,
+  toast: document.getElementById("toast").hidden
+    ? null
+    : document.getElementById("toast").textContent,
 }));
 
 await page.evaluate(() => {
   const v = window.__editor.view;
-  v.dispatch({ changes: { from: v.state.doc.length, to: v.state.doc.length, insert: "\n新增一行" } });
+  v.dispatch({
+    changes: { from: v.state.doc.length, to: v.state.doc.length, insert: "\n新增一行" },
+  });
   window.__written = null;
   window.__pickerCalls = 0;
   window.showSaveFilePicker = async () => {
@@ -676,8 +697,12 @@ await page.evaluate(() => {
   const dt = new DataTransfer();
   dt.items.add(new File(["- 拖拽进来的文件\n"], "drop.md", { type: "text/markdown" }));
   const target = document.querySelector(".cm-editor");
-  target.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
-  target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  target.dispatchEvent(
+    new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }),
+  );
+  target.dispatchEvent(
+    new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }),
+  );
 });
 report.dropTarget = await page.evaluate(() =>
   document.querySelector(".cm-editor").classList.contains("drop-target"),
@@ -686,7 +711,9 @@ await page.evaluate(() => {
   const dt = new DataTransfer();
   dt.items.add(new File(["- 拖拽进来的文件\n"], "drop.md", { type: "text/markdown" }));
   const target = document.querySelector(".cm-editor");
-  target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  target.dispatchEvent(
+    new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }),
+  );
 });
 await page.waitForTimeout(350);
 report.dropOpen = await page.evaluate(() => ({
@@ -697,7 +724,9 @@ report.dropOpen = await page.evaluate(() => ({
 // 未保存修改 + 刷新恢复草稿
 await page.evaluate(() => {
   const v = window.__editor.view;
-  v.dispatch({ changes: { from: v.state.doc.length, to: v.state.doc.length, insert: "\nDRAFT_MARK" } });
+  v.dispatch({
+    changes: { from: v.state.doc.length, to: v.state.doc.length, insert: "\nDRAFT_MARK" },
+  });
 });
 await page.waitForTimeout(400);
 await page.reload({ waitUntil: "networkidle" });
@@ -714,9 +743,7 @@ await page.waitForTimeout(200);
 {
   const pngBase64 =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgQIAHwQ2WQAAAABJRU5ErkJggg==";
-  const beforeImages = await page.evaluate(
-    () => document.querySelectorAll(".cm-md-image").length,
-  );
+  const beforeImages = await page.evaluate(() => document.querySelectorAll(".cm-md-image").length);
   await page.evaluate((b64) => {
     const v = window.__editor.view;
     v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true });
@@ -755,33 +782,21 @@ await page.waitForTimeout(200);
 
   // 拖入图片：插入到落点，不触发 FileManager 的「打开文件」
   const dropPoint = await page.evaluate(() => {
-    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
-      l.textContent.includes("纯 Markdown 文本"),
-    ) ?? document.querySelector(".cm-line");
+    const line =
+      [...document.querySelectorAll(".cm-line")].find((l) =>
+        l.textContent.includes("纯 Markdown 文本"),
+      ) ?? document.querySelector(".cm-line");
     const r = line.getBoundingClientRect();
     return { x: r.left + 4, y: r.top + r.height / 2 };
   });
-  const docBeforeDrop = await page.evaluate(
-    () => window.__editor.view.state.doc.toString(),
-  );
-  await page.evaluate(
-    ({ x, y }) => {
-      const dt = new DataTransfer();
-      dt.items.add(new File([new Uint8Array([1, 2, 3])], "dropped.png", { type: "image/png" }));
-      const target = document.querySelector(".cm-content");
-      for (const type of ["dragenter", "dragover"]) {
-        target.dispatchEvent(
-          new DragEvent(type, {
-            bubbles: true,
-            cancelable: true,
-            dataTransfer: dt,
-            clientX: x,
-            clientY: y,
-          }),
-        );
-      }
+  const docBeforeDrop = await page.evaluate(() => window.__editor.view.state.doc.toString());
+  await page.evaluate(({ x, y }) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array([1, 2, 3])], "dropped.png", { type: "image/png" }));
+    const target = document.querySelector(".cm-content");
+    for (const type of ["dragenter", "dragover"]) {
       target.dispatchEvent(
-        new DragEvent("drop", {
+        new DragEvent(type, {
           bubbles: true,
           cancelable: true,
           dataTransfer: dt,
@@ -789,9 +804,17 @@ await page.waitForTimeout(200);
           clientY: y,
         }),
       );
-    },
-    dropPoint,
-  );
+    }
+    target.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+        clientX: x,
+        clientY: y,
+      }),
+    );
+  }, dropPoint);
   await page.waitForTimeout(250);
   report.standaloneImagePaste = {
     beforeImages,
@@ -918,6 +941,10 @@ await page.waitForTimeout(200);
 {
   await page.click("#btn-reset");
   await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    window.__editor.view.scrollDOM.scrollTop = 0;
+  });
+  await page.waitForTimeout(250);
   const box = await page.evaluate(() => {
     const el = [...document.querySelectorAll(".cm-md-link")].find((e) =>
       e.textContent.includes("为什么这样更快"),
@@ -953,6 +980,12 @@ await page.waitForTimeout(200);
 {
   await page.click("#btn-reset");
   await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    const v = window.__editor.view;
+    const pos = v.state.doc.toString().indexOf("```ts");
+    if (pos >= 0) v.scrollDOM.scrollTop = v.lineBlockAt(pos).top;
+  });
+  await page.waitForTimeout(350);
   const sampleBlocks = await page.evaluate(() => ({
     badges: [...document.querySelectorAll(".cm-md-lang-badge")].map((b) => ({
       text: b.textContent,
@@ -967,7 +1000,8 @@ await page.waitForTimeout(200);
     fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
       l.textContent.includes("```"),
     ),
-    headerHeight: document.querySelector(".cm-md-code-head")?.getBoundingClientRect().height ?? null,
+    headerHeight:
+      document.querySelector(".cm-md-code-head")?.getBoundingClientRect().height ?? null,
     toolsInHead: [...document.querySelectorAll(".cm-md-code-tools")].every(
       (t) => !!t.closest(".cm-md-code-head"),
     ),
@@ -1040,9 +1074,20 @@ await page.waitForTimeout(200);
   await page.evaluate(() => {
     const v = window.__editor.view;
     const doc = v.state.doc.toString();
-    v.dispatch({ selection: { anchor: doc.indexOf("### SVG 图形") }, scrollIntoView: true });
+    const pos = doc.indexOf("### SVG 图形");
+    v.dispatch({ selection: { anchor: pos } });
+    v.scrollDOM.scrollTop = Math.max(0, v.lineBlockAt(pos).top - 120);
   });
-  await page.waitForTimeout(1000);
+  await page.waitForFunction(
+    () => {
+      const rendered = document.querySelectorAll('.cm-md-svg-block[data-svg-rendered="true"]');
+      const failed = document.querySelectorAll(".cm-md-svg-block.cm-md-svg-error");
+      return rendered.length === 2 && failed.length === 1;
+    },
+    null,
+    { timeout: 15000 },
+  );
+  await page.waitForTimeout(200);
   const sampleSvg = await page.evaluate(() => {
     const blocks = [...document.querySelectorAll(".cm-md-svg-block")];
     const rendered = blocks.filter((b) => b.dataset.svgRendered === "true");
@@ -1064,7 +1109,8 @@ await page.waitForTimeout(200);
       errorCount: errors.length,
       errorText: errors[0]?.textContent.slice(0, 40) ?? null,
       gradIds: infos.map((i) => i.gradId),
-      fillsMatch: infos.length === 2 && infos.every((i) => i.gradId && i.rectFill === `url(#${i.gradId})`),
+      fillsMatch:
+        infos.length === 2 && infos.every((i) => i.gradId && i.rectFill === `url(#${i.gradId})`),
       distinctIds: new Set(infos.map((i) => i.gradId)).size === infos.length,
       infos,
       xss: window.__mdSvgXss ?? null,
@@ -1101,9 +1147,19 @@ await page.waitForTimeout(200);
   await page.evaluate(() => {
     const v = window.__editor.view;
     const doc = v.state.doc.toString();
-    v.dispatch({ selection: { anchor: doc.indexOf("### 公式") }, scrollIntoView: true });
+    const pos = doc.indexOf("### SVG 图形");
+    v.dispatch({ selection: { anchor: pos } });
+    v.scrollDOM.scrollTop = Math.max(0, v.lineBlockAt(pos).top - 120);
   });
-  await page.waitForTimeout(900);
+  await page.waitForFunction(
+    () => {
+      const rendered = document.querySelectorAll('.cm-md-svg-block[data-svg-rendered="true"]');
+      const failed = document.querySelectorAll(".cm-md-svg-block.cm-md-svg-error");
+      return rendered.length === 2 && failed.length === 1;
+    },
+    null,
+    { timeout: 15000 },
+  );
   const svgRestored = await page.evaluate(() => ({
     renderedCount: document.querySelectorAll(".cm-md-svg-rendered").length,
     errorCount: document.querySelectorAll(".cm-md-svg-error").length,
@@ -1113,7 +1169,9 @@ await page.waitForTimeout(200);
   await page.evaluate(() => {
     const v = window.__editor.view;
     const doc = v.state.doc.toString();
-    v.dispatch({ selection: { anchor: doc.indexOf("### SVG 图形") }, scrollIntoView: true });
+    const pos = doc.indexOf("### SVG 图形");
+    v.dispatch({ selection: { anchor: pos } });
+    v.scrollDOM.scrollTop = Math.max(0, v.lineBlockAt(pos).top - 120);
   });
   await page.waitForTimeout(500);
   const refSvgClick = await (async () => {
@@ -1159,16 +1217,26 @@ await page.waitForTimeout(200);
         imageCount: document.querySelectorAll(".cm-md-image").length,
         imageRendered: (img?.naturalWidth ?? 0) > 0,
         codeAboveImage: !!textRect && !!wrapRect && textRect.bottom <= wrapRect.top + 1,
-        docUnchanged: window.__editor.view.state.doc.toString().includes("![SVG 图片](/md-demo.svg)"),
+        docUnchanged: window.__editor.view.state.doc
+          .toString()
+          .includes("![SVG 图片](/md-demo.svg)"),
       };
     });
   })();
   await page.evaluate(() => {
     const v = window.__editor.view;
     const doc = v.state.doc.toString();
-    v.dispatch({ selection: { anchor: doc.indexOf("### 公式") }, scrollIntoView: true });
+    const pos = doc.indexOf("### SVG 图形");
+    v.dispatch({ selection: { anchor: pos } });
+    v.scrollDOM.scrollTop = Math.max(0, v.lineBlockAt(pos).top - 120);
   });
-  await page.waitForTimeout(400);
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".cm-md-image").length === 2 &&
+      !document.querySelector(".cm-md-image-below"),
+    null,
+    { timeout: 15000 },
+  );
   const refSvgRestored = await page.evaluate(() => ({
     imageCount: document.querySelectorAll(".cm-md-image").length,
     belowCount: document.querySelectorAll(".cm-md-image-below").length,
@@ -1202,7 +1270,9 @@ await page.waitForTimeout(200);
       const blocks = [...document.querySelectorAll(".cm-md-mermaid-block")];
       return (
         blocks.length >= 3 &&
-        blocks.every((b) => b.dataset.mermaidState === "rendered" || b.dataset.mermaidState === "error")
+        blocks.every(
+          (b) => b.dataset.mermaidState === "rendered" || b.dataset.mermaidState === "error",
+        )
       );
     },
     null,
@@ -1220,7 +1290,9 @@ await page.waitForTimeout(200);
         b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.querySelector("svg"),
       ).length,
       hasFlowText: rendered.some((b) =>
-        (b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.textContent ?? "").includes("Markdown 源码"),
+        (b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.textContent ?? "").includes(
+          "Markdown 源码",
+        ),
       ),
       hasSeqText: rendered.some((b) =>
         (b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.textContent ?? "").includes("用户"),
@@ -1283,7 +1355,9 @@ await page.waitForTimeout(200);
   );
   const mermaidRestored = await page.evaluate(() => ({
     blockCount: document.querySelectorAll(".cm-md-mermaid-block").length,
-    states: [...document.querySelectorAll(".cm-md-mermaid-block")].map((b) => b.dataset.mermaidState),
+    states: [...document.querySelectorAll(".cm-md-mermaid-block")].map(
+      (b) => b.dataset.mermaidState,
+    ),
     belowCount: document.querySelectorAll(".cm-md-mermaid-block.cm-md-mermaid-below").length,
     codeHeads: document.querySelectorAll(".cm-md-code-head").length,
     sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
@@ -1414,7 +1488,9 @@ await page.waitForTimeout(200);
   await page.click('[data-preview-action="close"]');
   await page.waitForTimeout(150);
 
-  const imageWrap = page.locator(".cm-md-image-wrap", { has: page.locator('img[src*=".svg"]') }).first();
+  const imageWrap = page
+    .locator(".cm-md-image-wrap", { has: page.locator('img[src*=".svg"]') })
+    .first();
   await imageWrap.scrollIntoViewIfNeeded();
   await imageWrap.hover();
   await page.waitForTimeout(150);
@@ -1436,7 +1512,8 @@ await page.waitForTimeout(200);
     errors,
     checks: {
       mermaidOpened: mermaidOpen?.kind === "mermaid" && mermaidOpen?.hasSvg === true,
-      mermaidZoomed: Number.parseFloat(mermaidZoom?.zoom ?? "0") > Number.parseFloat(mermaidOpen?.zoom ?? "0"),
+      mermaidZoomed:
+        Number.parseFloat(mermaidZoom?.zoom ?? "0") > Number.parseFloat(mermaidOpen?.zoom ?? "0"),
       svgOpened: svgOpen?.kind === "svg" && svgOpen?.hasSvg === true,
       svgActual100: svgActual?.zoom === "100%",
       svgFitRestored: svgFit?.zoom === svgOpen?.zoom,
@@ -1457,7 +1534,7 @@ await page.waitForTimeout(200);
   variantPage.on("console", (m) => {
     if (m.type() === "error") variantErrors.push("CONSOLE: " + m.text());
   });
-  await variantPage.goto("http://127.0.0.1:5173/", { waitUntil: "networkidle" });
+  await variantPage.goto(URL, { waitUntil: "networkidle" });
   const variants = {};
   for (const [name, text] of Object.entries({
     blankLines: "$$\n\na = b\n\n$$",
@@ -1487,8 +1564,416 @@ await page.waitForTimeout(200);
   await variantPage.close();
 }
 
+const { check, eq, deepEq, finish } = createChecks();
+const r = report;
+const allTrue = (obj) => Object.values(obj).every(Boolean);
+
+check("无页面错误", errors.length === 0, errors.join("\n"));
+
+// 初始布局与主题
+eq("初始大纲宽度", r.layout.sidebarWidth, 288);
+check(
+  "界面配色",
+  r.layout.sidebarBg === "rgb(240, 240, 241)" && r.layout.editorBg === "rgb(250, 250, 250)",
+);
+check("工具栏高度与图标数", r.layout.toolbarHeight === 44 && r.layout.toolbarIcons === 26);
+check(
+  "初始文档与大纲",
+  r.layout.firstLine.includes("Live Preview") &&
+    r.layout.bulletCount >= 2 &&
+    r.layout.treeRows === 11 &&
+    r.layout.activeRow === "Live Preview 演示",
+);
+check(
+  "任务列表复选框样式",
+  r.layout.checkboxStyle?.appearance === "none" &&
+    r.layout.checkboxStyle?.bg === "rgb(64, 120, 242)",
+);
+
+// 块手柄与大纲
+check("块手柄悬停显示", !r.handle.hidden && r.handle.w === 44);
+check(
+  "块手柄插入段落",
+  r.handleInsert.ok && r.handleInsert.afterLines === r.handleInsert.beforeLines + 1,
+);
+check(
+  "大纲折叠",
+  r.outlineCollapse.ok && r.outlineCollapse.afterHidden === r.outlineCollapse.beforeHidden + 1,
+);
+deepEq("大纲跳转", r.outlineJump, { active: "行内元素", cursorLine: 11 });
+check("加粗与撤销", r.bold === true && r.undo === true);
+
+// 源码 / 实时模式与布局面板
+check(
+  "源码模式隐藏渲染",
+  r.sourceMode.sourceActive && r.sourceMode.headings === 0 && r.sourceMode.tables === 0,
+);
+check(
+  "实时模式渲染",
+  r.liveMode.headings === 5 &&
+    r.liveMode.tables === 0 &&
+    r.liveMode.fences === 0 &&
+    r.liveMode.langBadges.join(",") === "ts,json",
+);
+check("布局面板打开", r.menuOpen === true);
+
+// 表格内联渲染与交互
+check(
+  "表格内联渲染",
+  r.tableEnhance.inline.tables === 1 &&
+    r.tableEnhance.inline.katex === 3 &&
+    r.tableEnhance.inline.mathErrors === 0 &&
+    r.tableEnhance.inline.strong === 1 &&
+    r.tableEnhance.inline.em === 1 &&
+    r.tableEnhance.inline.code === 1 &&
+    r.tableEnhance.inline.del === 1 &&
+    r.tableEnhance.inline.links[0]?.href === "https://example.com" &&
+    r.tableEnhance.inline.aligns.join(",") === "left,center,right" &&
+    r.tableEnhance.inline.tools === 1,
+);
+check(
+  "表格交互",
+  r.tableEnhance.mathRendered &&
+    r.tableEnhance.clickEditsInPlace &&
+    r.tableEnhance.tabMovesEditor &&
+    r.tableEnhance.commitWritesSource &&
+    r.tableEnhance.commandDuringEdit &&
+    r.tableEnhance.sourceModeShowsMarkdown &&
+    r.tableEnhance.colAdded &&
+    r.tableEnhance.alignedCenter &&
+    r.tableEnhance.colDeleted &&
+    r.tableEnhance.rowDeleted &&
+    r.tableEnhance.undoRestored &&
+    r.tableEnhance.restored.tables === 1,
+);
+
+// 表格握柄
+check(
+  "表格握柄挂载与悬停",
+  r.tableHandles.handles.col === 3 &&
+    r.tableHandles.handles.row === 2 &&
+    r.tableHandles.colHandleOpacity === "1" &&
+    r.tableHandles.rowHandleOpacity === "1",
+);
+deepEq("列菜单项", r.tableHandles.colMenu.items, [
+  "在左边插入一列",
+  "在右边插入一列",
+  "删除列",
+  "居左",
+  "居中",
+  "居右",
+]);
+eq("列菜单当前对齐", r.tableHandles.colMenu.active, "居中");
+eq(
+  "列柄插入 Markdown",
+  r.tableHandles.afterColHandle,
+  "# 表格握柄\n\n| 名称 | 值 |    | 备注 |\n| --- | :---: | --- | --- |\n| A | a |    | x |\n| B | b |    | y |\n\n尾部正文",
+);
+deepEq("行菜单项", r.tableHandles.rowMenuItems, ["在上方插入一行", "在下方插入一行", "删除行"]);
+eq(
+  "行柄插入 Markdown",
+  r.tableHandles.afterRowHandle,
+  "# 表格握柄\n\n| A | B |\n| --- | --- |\n| a1 | b1 |\n|    |    |\n| a2 | b2 |\n\n尾部正文",
+);
+eq(
+  "编辑态插入列",
+  r.tableHandles.afterEditCol,
+  "# 表格握柄\n\n|    | A | B |\n| --- | --- | --- |\n|    | 编辑中 | b1 |\n|    |    |    |\n|    | a2 | b2 |\n\n尾部正文",
+);
+check(
+  "表格握柄断言",
+  allTrue(r.tableHandles.checks) &&
+    r.tableHandles.menuWhileEdit?.kind === "col" &&
+    r.tableHandles.menuWhileEdit?.rect?.width > 0,
+  JSON.stringify(r.tableHandles.checks),
+);
+
+// 图片、复制、外链、搜索
+check("图片加载", r.image.count === 1 && r.image.complete && r.image.naturalWidth === 640);
+check("点击图片显示源码", r.imageClick.images === 1 && r.imageClick.sourceVisible === true);
+check("复制代码块", r.copyCode.copied === true && r.copyCode.label === "已复制");
+deepEq("点击外链", r.linkOpen, ["https://example.com"]);
+check(
+  "搜索面板样式",
+  r.searchPanel.exists &&
+    r.searchPanel.bg === "rgb(240, 240, 241)" &&
+    r.searchPanel.color === "rgb(56, 58, 66)" &&
+    r.searchPanel.hasInput,
+);
+
+// 快捷键与编辑辅助
+deepEq("快捷键映射", r.keymap, {
+  ul: "- item\n- ",
+  ol: "1. one\n2. ",
+  task: "- [x] done\n- [ ] ",
+  quote: "> quote\n> ",
+  exitEmpty: "- item\n",
+  codeEnter: "```md\n- item\n\n```",
+  tabIndent: "  - item",
+  shiftTab: "- item",
+});
+check(
+  "加粗快捷键切换",
+  r.shortcuts.boldOn === "**bold italic**" && r.shortcuts.boldOff === "bold italic",
+);
+eq("选中内容取消包裹", r.unwrapSelection, "a bold b");
+eq("多光标加粗", r.multiSelectionBold, "**one** **two**");
+
+// 文件管理
+check(
+  "脏状态提示",
+  r.dirtyState.dirtyVisible && r.dirtyState.titleHasDot && r.dirtyState.draftSaved,
+);
+check(
+  "打开文件",
+  r.openFile.name === "hello.md" &&
+    r.openFile.dirtyHidden === true &&
+    r.openFile.docStart.startsWith("# Hello") &&
+    r.openFile.toast === "已打开 hello.md",
+);
+check(
+  "保存文件",
+  r.saveFile.wroteNewLine === true &&
+    r.saveFile.pickerCalls === 1 &&
+    r.saveFile.dirtyHidden === true &&
+    r.saveFile.title === "hello.md — Markdown Live Preview",
+);
+check("保存复用句柄", r.saveReusesHandle.wrote === true && r.saveReusesHandle.pickerCalls === 1);
+eq("Ctrl+O 打开文件", r.ctrlOpen, 1);
+check("拖拽目标", r.dropTarget === true);
+eq("拖拽打开文件", r.dropOpen.name, "drop.md");
+check(
+  "草稿恢复",
+  r.draftRestore.name === "drop.md" &&
+    r.draftRestore.dirtyVisible === true &&
+    r.draftRestore.restored === true,
+);
+
+// 独立 Web：图片粘贴与拖拽
+check(
+  "独立 Web 粘贴图片",
+  r.standaloneImagePaste.beforeImages === 1 &&
+    r.standaloneImagePaste.afterPaste.docHasBlob &&
+    r.standaloneImagePaste.afterPaste.pastePrevented &&
+    r.standaloneImagePaste.afterPaste.toast.includes("独立 Web") &&
+    r.standaloneImagePaste.rendered.count === 1 &&
+    r.standaloneImagePaste.rendered.lastSrcIsBlob &&
+    r.standaloneImagePaste.rendered.lastNaturalWidth === 1 &&
+    r.standaloneImagePaste.drop.inserted &&
+    r.standaloneImagePaste.drop.notOpenedAsFile,
+);
+check(
+  "独立 Web 粘贴图片无报错",
+  r.standaloneImagePaste.errors.length === 0,
+  r.standaloneImagePaste.errors.join("\n"),
+);
+
+// 独立 Web：公式
+check(
+  "独立 Web 示例公式",
+  r.standaloneMath.sampleMath.inlineKatex === 2 &&
+    r.standaloneMath.sampleMath.blockKatex === 2 &&
+    r.standaloneMath.sampleMath.inlineWidgets === 2 &&
+    r.standaloneMath.sampleMath.blockWidgets === 2 &&
+    r.standaloneMath.sampleMath.errors === 0 &&
+    r.standaloneMath.sampleMath.lineKeepsCurrency &&
+    r.standaloneMath.sampleMath.lineKeepsInlineCode,
+);
+check(
+  "独立 Web 行内公式显隐",
+  r.standaloneMath.inlineReveal.inlineKatex === 2 &&
+    r.standaloneMath.inlineReveal.lineShowsRaw &&
+    r.standaloneMath.inlineReveal.lineNumber === 124 &&
+    r.standaloneMath.inlineRestored.inlineKatex === 2,
+);
+check(
+  "独立 Web 块级公式显隐",
+  r.standaloneMath.blockReveal.blockKatex === 2 &&
+    r.standaloneMath.blockReveal.sourceVisible &&
+    r.standaloneMath.blockReveal.activeRendered &&
+    r.standaloneMath.blockReveal.sourceAboveWidget &&
+    r.standaloneMath.blockRestored.blockKatex === 2 &&
+    r.standaloneMath.blockRestored.sourceVisible === false,
+);
+check(
+  "独立 Web 公式无报错",
+  r.standaloneMath.errors.length === 0,
+  r.standaloneMath.errors.join("\n"),
+);
+
+// 独立 Web：锚点
+check(
+  "独立 Web 锚点跳转",
+  r.standaloneAnchors.standaloneAnchorJump.clicked &&
+    r.standaloneAnchors.standaloneAnchorJump.line ===
+      r.standaloneAnchors.standaloneAnchorJump.expectedLine &&
+    r.standaloneAnchors.standaloneAnchorJump.lineText === "## 为什么这样更快" &&
+    r.standaloneAnchors.standaloneAnchorJump.scrolled &&
+    r.standaloneAnchors.standaloneAnchorJump.anchorWidgets === 3 &&
+    r.standaloneAnchors.standaloneAnchorJump.toastHidden,
+);
+check(
+  "独立 Web 锚点无报错",
+  r.standaloneAnchors.errors.length === 0,
+  r.standaloneAnchors.errors.join("\n"),
+);
+
+// 独立 Web：代码块
+check(
+  "独立 Web 代码块示例",
+  JSON.stringify(r.standaloneCodeBlocks.sampleBlocks.badges) ===
+    JSON.stringify([
+      { text: "ts", lang: "ts" },
+      { text: "json", lang: "json" },
+    ]) &&
+    r.standaloneCodeBlocks.sampleBlocks.numbered.length === 4 &&
+    r.standaloneCodeBlocks.sampleBlocks.headers === 2 &&
+    r.standaloneCodeBlocks.sampleBlocks.tails === 2 &&
+    r.standaloneCodeBlocks.sampleBlocks.fencesVisible === false &&
+    r.standaloneCodeBlocks.sampleBlocks.headerHeight === 28 &&
+    r.standaloneCodeBlocks.sampleBlocks.toolsInHead &&
+    r.standaloneCodeBlocks.sampleBlocks.layering.selectionLayerZ === "-2" &&
+    r.standaloneCodeBlocks.sampleBlocks.layering.codeBeforeZ === "-3",
+  JSON.stringify(r.standaloneCodeBlocks.sampleBlocks),
+);
+check(
+  "独立 Web 语言菜单",
+  r.standaloneCodeBlocks.menu.visible &&
+    r.standaloneCodeBlocks.menu.itemCount > 0 &&
+    r.standaloneCodeBlocks.menu.current === "TypeScript" &&
+    r.standaloneCodeBlocks.menu.hasInput,
+);
+check(
+  "独立 Web 切换语言",
+  r.standaloneCodeBlocks.switched.fence === "```rust" &&
+    r.standaloneCodeBlocks.switched.badge === "rust" &&
+    r.standaloneCodeBlocks.switched.badgeLang === "rust" &&
+    r.standaloneCodeBlocks.switched.menuClosed &&
+    r.standaloneCodeBlocks.switched.highlightSpans > 0,
+);
+check(
+  "独立 Web 代码块无报错",
+  r.standaloneCodeBlocks.errors.length === 0,
+  r.standaloneCodeBlocks.errors.join("\n"),
+);
+
+// 独立 Web：SVG
+check(
+  "独立 Web SVG 渲染与隔离",
+  r.standaloneSvg.sampleSvg.renderedCount === 2 &&
+    r.standaloneSvg.sampleSvg.errorCount === 1 &&
+    r.standaloneSvg.sampleSvg.fillsMatch &&
+    r.standaloneSvg.sampleSvg.distinctIds &&
+    r.standaloneSvg.sampleSvg.xss === null &&
+    r.standaloneSvg.sampleSvg.htmlImages >= 2,
+  JSON.stringify(r.standaloneSvg.sampleSvg),
+);
+check(
+  "独立 Web SVG 点击显隐",
+  r.standaloneSvg.svgClick.lineText.includes("<svg xmlns") &&
+    r.standaloneSvg.svgClick.renderedCount === 2 &&
+    r.standaloneSvg.svgClick.sourceVisible &&
+    r.standaloneSvg.svgClick.activeRendered &&
+    r.standaloneSvg.svgClick.codeAboveSvg &&
+    r.standaloneSvg.svgRestored.renderedCount === 2 &&
+    r.standaloneSvg.svgRestored.errorCount === 1,
+);
+check(
+  "独立 Web 引用 SVG",
+  r.standaloneSvg.refSvgClick.sourceVisible &&
+    r.standaloneSvg.refSvgClick.belowCount === 1 &&
+    r.standaloneSvg.refSvgClick.imageCount >= 2 &&
+    r.standaloneSvg.refSvgClick.imageRendered &&
+    r.standaloneSvg.refSvgClick.codeAboveImage &&
+    r.standaloneSvg.refSvgClick.docUnchanged &&
+    r.standaloneSvg.refSvgRestored.imageCount >= 2 &&
+    r.standaloneSvg.refSvgRestored.belowCount === 0,
+);
+check(
+  "独立 Web SVG 无报错",
+  r.standaloneSvg.errors.length === 0,
+  r.standaloneSvg.errors.join("\n"),
+);
+
+// 独立 Web：Mermaid
+check(
+  "独立 Web Mermaid 渲染",
+  r.standaloneMermaid.sampleMermaid.blockCount === 3 &&
+    r.standaloneMermaid.sampleMermaid.states.join(",") === "rendered,rendered,error" &&
+    r.standaloneMermaid.sampleMermaid.renderedSvgs === 2 &&
+    r.standaloneMermaid.sampleMermaid.hasFlowText &&
+    r.standaloneMermaid.sampleMermaid.hasSeqText &&
+    r.standaloneMermaid.sampleMermaid.errorMessage.includes("Expected a node id") &&
+    r.standaloneMermaid.sampleMermaid.errorRawCode.includes("A --> --> B") &&
+    r.standaloneMermaid.sampleMermaid.contentW === r.standaloneMermaid.sampleMermaid.editorW,
+);
+check(
+  "独立 Web Mermaid 点击显隐",
+  r.standaloneMermaid.mermaidClick.lineText === "flowchart LR" &&
+    r.standaloneMermaid.mermaidClick.blockCount === 3 &&
+    r.standaloneMermaid.mermaidClick.belowCount === 1 &&
+    r.standaloneMermaid.mermaidClick.belowHasSvg &&
+    r.standaloneMermaid.mermaidClick.widgetBelowSource &&
+    r.standaloneMermaid.mermaidClick.codeHeads === 1 &&
+    r.standaloneMermaid.mermaidClick.badge === "mermaid" &&
+    r.standaloneMermaid.mermaidClick.headHeight === 28 &&
+    r.standaloneMermaid.mermaidClick.sourceVisible &&
+    r.standaloneMermaid.mermaidRestored.blockCount === 3 &&
+    r.standaloneMermaid.mermaidRestored.states.join(",") === "rendered,rendered,error" &&
+    r.standaloneMermaid.mermaidRestored.belowCount === 0 &&
+    r.standaloneMermaid.mermaidRestored.codeHeads === 0 &&
+    r.standaloneMermaid.mermaidRestored.sourceVisible === false,
+);
+check(
+  "独立 Web Mermaid 主题切换",
+  r.standaloneMermaid.themeSwitch.changed &&
+    r.standaloneMermaid.themeSwitch.rerendered &&
+    r.standaloneMermaid.themeSwitch.light.mode === "light" &&
+    r.standaloneMermaid.themeSwitch.dark.mode === "dark" &&
+    r.standaloneMermaid.themeSwitch.light.fills.join("|") !==
+      r.standaloneMermaid.themeSwitch.dark.fills.join("|"),
+);
+check(
+  "独立 Web Mermaid 无报错",
+  r.standaloneMermaid.errors.length === 0,
+  r.standaloneMermaid.errors.join("\n"),
+);
+
+// 独立 Web：图形放大预览
+check(
+  "独立 Web 图形预览窗口",
+  allTrue(r.standalonePreview.checks) &&
+    r.standalonePreview.closed &&
+    r.standalonePreview.errors.length === 0,
+  JSON.stringify(r.standalonePreview.checks),
+);
+
+// 独立 Web：多行公式边界
+for (const [name, value] of Object.entries(r.standaloneMathVariants.variants)) {
+  if (name === "unclosed") {
+    check(
+      "独立 Web 公式边界 unclosed",
+      value.blocks === 0 && value.katex === 0 && value.errors === 0,
+      JSON.stringify(value),
+    );
+  } else {
+    check(
+      `独立 Web 公式边界 ${name}`,
+      value.blocks === 1 && value.katex === 1 && value.errors === 0,
+      JSON.stringify(value),
+    );
+  }
+}
+check(
+  "独立 Web 公式边界无报错",
+  r.standaloneMathVariants.errors.length === 0,
+  r.standaloneMathVariants.errors.join("\n"),
+);
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");
 
 await browser.close();
+await server.close();
+finish();

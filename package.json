@@ -7,11 +7,22 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit && tsc -p extension/tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "test:unit": "vitest run",
+    "test:unit:watch": "vitest",
+    "verify": "node scripts/verify-ui.mjs && node scripts/verify-layout.mjs && node scripts/verify-resize.mjs && node scripts/verify-vscode-webview.mjs && node scripts/verify-extension.mjs",
+    "test:e2e": "npm run build:all && npm run verify",
+    "test": "npm run lint && npm run typecheck && npm run test:unit && npm run test:e2e",
+    "check:versions": "node scripts/check-versions.mjs",
+    "version:set": "node scripts/set-version.mjs",
     "build:webview": "vite build --config vite.webview.config.ts",
     "build:extension": "esbuild extension/src/extension.ts --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=extension/dist/extension.js --sourcemap",
     "build:all": "npm run build:webview && npm run build:extension",
-    "package:extension": "npm run build:all && cd extension && vsce package --no-dependencies --allow-missing-repository",
-    "preview": "vite preview"
+    "package:extension": "npm run check:versions && npm run typecheck && npm run lint && npm run build:all && node -e \"const fs=require('fs');for(const f of fs.readdirSync('extension'))if(f.endsWith('.vsix'))fs.rmSync('extension/'+f)\" && cd extension && vsce package --no-dependencies",
+    "preview": "vite preview",
+    "bench": "node scripts/bench.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.6",
@@ -29,12 +40,15 @@
     "mermaid": "^13.0.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@types/node": "^26.6.12",
-    "@types/vscode": "^1.150.0",
+    "@types/vscode": "^1.90.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
     "playwright": "^1.66.1",
     "typescript": "^5.9.3",
-    "vite": "^7.1.7"
+    "vite": "^7.1.7",
+    "vitest": "^5.1.2"
   }
 }

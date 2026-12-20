@@ -12,8 +12,8 @@
  * 5. 颜色不强制改写：currentColor 与宿主 CSS 变量可自然继承，作者自带配色保持原样。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
-import { StateField, type EditorState, type Range } from "@codemirror/state";
+import { type EditorState, type Range, StateField } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { createPreviewButton, svgIntrinsicSize } from "./preview-window";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -42,9 +42,7 @@ const FORBIDDEN_TAGS = new Set([
   "discard",
 ]);
 
-export type SvgSanitizeResult =
-  | { ok: true; element: SVGSVGElement }
-  | { ok: false; error: string };
+export type SvgSanitizeResult = { ok: true; element: SVGSVGElement } | { ok: false; error: string };
 
 const sanitizeCache = new Map<string, SvgSanitizeResult>();
 const MAX_CACHE_ENTRIES = 120;
@@ -57,13 +55,17 @@ function fail(error: string): SvgSanitizeResult {
 function extractUrlTargets(value: string): string[] {
   const out: string[] = [];
   const re = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(value))) out.push(m[2].trim());
+  let m = re.exec(value);
+  while (m) {
+    out.push(m[2].trim());
+    m = re.exec(value);
+  }
   return out;
 }
 
 /** 压缩空白后检测脚本协议与危险 CSS 表达式（防止 `java\nscript:` 之类绕过） */
 function hasDangerousToken(value: string): boolean {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: 需要一并剔除控制字符，防止用换行/制表符拆分危险协议
   const compact = value.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
   return (
     compact.includes("javascript:") ||
@@ -117,16 +119,12 @@ function checkSvg(doc: Document): SvgSanitizeResult {
       if (urls.some((u) => !u.startsWith("#"))) {
         violations.push(`外部资源 ${attr.name}`);
         el.removeAttributeNode(attr);
-        continue;
       }
     }
     if (tag === "style") {
       const css = el.textContent ?? "";
       const urls = extractUrlTargets(css);
-      if (
-        hasDangerousToken(css) ||
-        urls.some((u) => !u.startsWith("#"))
-      ) {
+      if (hasDangerousToken(css) || urls.some((u) => !u.startsWith("#"))) {
         violations.push("<style> 外部或脚本样式");
       }
     }
@@ -192,10 +190,8 @@ export function rewriteSvgIds(root: Element, prefix: string): void {
     }
   }
   const remapUrls = (value: string): string =>
-    value.replace(
-      /url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g,
-      (whole, quote: string, id: string) =>
-        map.has(id) ? `url(${quote}#${map.get(id)}${quote})` : whole,
+    value.replace(/url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g, (whole, quote: string, id: string) =>
+      map.has(id) ? `url(${quote}#${map.get(id)}${quote})` : whole,
     );
   const remapRefList = (value: string): string =>
     value

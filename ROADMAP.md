@@ -21,9 +21,9 @@
   - [x] 仓库根 `README.md` + `LICENSE`；扩展目录 `extension/README.md` + `LICENSE` + `.vscodeignore`
   - [x] 命令：`MDViewer: Open with MDViewer`（资源管理器右键 `.md` / `.markdown` 可见）、`Set as Default Editor for Markdown`（写用户级 `workbench.editorAssociations`，保留其它已有项）、`Restore VS Code Default Editor for Markdown`
   - [x] 配置项（`contributes.configuration`，均已生效）：`mdviewer.defaultMode`、`mdviewer.showBlockHandle`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`
-  - [x] 打包脚本：`npm run package:extension`（`build:all` → `vsce package --no-dependencies --allow-missing-repository`），产物 `extension/mdviewer-0.1.0.vsix`（最近一次打包 383 文件 / 约 2.6MB，含 KaTeX 与 Mermaid 惰性 chunk；阶段二公式落地时为 183 文件 / 1.57MB），`*.vsix` 已加入 `.gitignore`；`.gitignore` 改为只忽略 `extension/media/webview/` 以保留图标
+  - [x] 打包脚本：`npm run package:extension`（版本检查 → 类型检查 → Biome lint → `build:all` → `vsce package --no-dependencies`），产物 `extension/mdviewer-0.1.0.vsix`（最近一次打包约 383 文件 / 约 2.6MB，含 KaTeX 与 Mermaid 惰性 chunk；阶段二公式落地时为 183 文件 / 1.57MB），`*.vsix` 已加入 `.gitignore`；`.gitignore` 改为只忽略 `extension/media/webview/` 以保留图标
   - [x] 验收：`verify-extension.mjs` 校验 manifest、图标/README/LICENSE 存在、命令注册与执行、setAsDefault/restore 配置合并逻辑；vsix 打包成功
-  - 待办（真实宿主）：用户执行 `code --install-extension extension/mdviewer-0.1.0.vsix` 后走查命令与设置项。粘贴图片保存目录配置随阶段二第 4 项一起加
+  - 待办（真实宿主）：用户执行 `code --install-extension extension/mdviewer-*.vsix` 后走查命令与设置项。粘贴图片保存目录配置随阶段二第 4 项一起加
 
 - [x] **3. 撤销/重做与宿主机同步一致性**
   - [x] **修复关键竞态**：扩展侧用串行 `editQueue` 依次执行 `applyEdit`，快速连续输入/粘贴不会因前一条未落盘而误判不同步、回滚文本；保存（按钮 / Ctrl+S）也排在队列之后，不会保存旧内容

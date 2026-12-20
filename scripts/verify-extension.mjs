@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { createChecks } from "./lib/harness.mjs";
 
 /**
  * 扩展宿主侧验证：用 mock 的 `vscode` 模块加载构建产物 extension/dist/extension.js，
@@ -350,7 +351,7 @@ function fireConfigChange(changedKey) {
 const origLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === "vscode") return vscode;
-  return origLoad.apply(this, arguments);
+  return origLoad.call(this, request, parent, isMain);
 };
 const extPath = path.join(root, "extension/dist/extension.js");
 if (!existsSync(extPath)) {
@@ -387,9 +388,8 @@ report.manifest = (() => {
 
 report.registration = {
   viewType: state.registered?.viewType ?? null,
-  contributesViewType: JSON.parse(
-    readFileSync(path.join(root, "extension/package.json"), "utf8"),
-  ).contributes.customEditors[0].viewType,
+  contributesViewType: JSON.parse(readFileSync(path.join(root, "extension/package.json"), "utf8"))
+    .contributes.customEditors[0].viewType,
   retainContext: state.registered?.options?.webviewOptions?.retainContextWhenHidden === true,
   multipleEditors: state.registered?.options?.supportsMultipleEditorsPerDocument === true,
   registeredCommands: Object.keys(state.commands).sort(),
@@ -406,12 +406,13 @@ report.html = {
   enableScripts: webview.options?.enableScripts === true,
   hasCsp: webview.html.includes("Content-Security-Policy"),
   hasNonce: /<script[^>]*nonce="[^"]+"/.test(webview.html),
-  assetsRewritten: !webview.html.includes('"./assets/') && webview.html.includes("https://res.test"),
+  assetsRewritten:
+    !webview.html.includes('"./assets/') && webview.html.includes("https://res.test"),
   rootsIncludeWorkspace: webview.options?.localResourceRoots?.some(
     (u) => u.fsPath === "/home/louis/proj",
   ),
-  rootsIncludeExtension: webview.options?.localResourceRoots?.some(
-    (u) => u.fsPath.endsWith("/extension/media"),
+  rootsIncludeExtension: webview.options?.localResourceRoots?.some((u) =>
+    u.fsPath.endsWith("/extension/media"),
   ),
   rootsIncludeDocDir: webview.options?.localResourceRoots?.some(
     (u) => u.fsPath === "/home/louis/proj",
@@ -508,7 +509,8 @@ await tick(80);
 report.invalidEdits = {
   docUnchanged: doc.text === baseForInvalid,
   resyncUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeInvalid,
-  lastUpdateMatches: webview.posted.filter((m) => m.type === "update").at(-1)?.text === baseForInvalid,
+  lastUpdateMatches:
+    webview.posted.filter((m) => m.type === "update").at(-1)?.text === baseForInvalid,
 };
 
 /* ---------- 串行队列：连续两条增量（第二条基线依赖第一条） ---------- */
@@ -909,3 +911,249 @@ report.dispose = {
 }
 
 console.log(JSON.stringify(report, null, 2));
+
+/* ================= 断言 ================= */
+const { check, eq, deepEq, finish } = createChecks();
+const extPkg = JSON.parse(readFileSync(path.join(root, "extension/package.json"), "utf8"));
+
+// manifest 与注册
+eq("manifest.name", report.manifest.name, "mdviewer");
+eq("manifest.publisher", report.manifest.publisher, "louisyoung7");
+eq("manifest.version 与 package.json 一致", report.manifest.version, extPkg.version);
+eq("manifest.license", report.manifest.license, "MIT");
+check(
+  "图标 / README / LICENSE 存在",
+  report.manifest.iconExists && report.manifest.readmeExists && report.manifest.licenseFileExists,
+);
+eq("manifest.viewType", report.manifest.viewType, "mdviewer.markdownEditor");
+deepEq("manifest.commands", report.manifest.commands, [
+  "mdviewer.openWith",
+  "mdviewer.setAsDefault",
+  "mdviewer.restoreDefaultEditor",
+]);
+deepEq("manifest.configKeys", report.manifest.configKeys, [
+  "mdviewer.defaultMode",
+  "mdviewer.showBlockHandle",
+  "mdviewer.defaultWidthMode",
+  "mdviewer.editorWidth",
+  "mdviewer.editorAlign",
+  "mdviewer.imageSaveDir",
+  "mdviewer.codeLineNumbers",
+]);
+deepEq("manifest.explorerMenu", report.manifest.explorerMenu, ["mdviewer.openWith"]);
+eq("registration.viewType", report.registration.viewType, report.registration.contributesViewType);
+check("registration.retainContext", report.registration.retainContext);
+check("registration.multipleEditors", report.registration.multipleEditors);
+deepEq("registration.registeredCommands", report.registration.registeredCommands, [
+  "mdviewer.openWith",
+  "mdviewer.restoreDefaultEditor",
+  "mdviewer.setAsDefault",
+]);
+
+// HTML / 初始化
+check("HTML enableScripts", report.html.enableScripts);
+check("HTML CSP", report.html.hasCsp);
+check("HTML nonce", report.html.hasNonce);
+check("HTML 资源路径改写", report.html.assetsRewritten);
+check(
+  "HTML localResourceRoots 包含工作区/扩展/文档目录",
+  report.html.rootsIncludeWorkspace &&
+    report.html.rootsIncludeExtension &&
+    report.html.rootsIncludeDocDir,
+);
+check(
+  "init 已发送且文本一致",
+  report.init.posted && report.init.textMatches && report.init.fileName === "README.md",
+);
+eq("init.resourceBase", report.init.resourceBase, "https://res.test/home/louis/proj/");
+eq("init.resourceRoot", report.init.resourceRoot, "https://res.test/home/louis/proj/");
+eq("init.dirty", report.init.dirty, false);
+deepEq("init.settings", report.init.settings, {
+  typography: {
+    fontFamily: "'Mock Mono', monospace",
+    fontSize: 15,
+    lineHeight: 0,
+    tabSize: 2,
+    wordWrap: false,
+  },
+  defaultMode: "source",
+  showBlockHandle: false,
+  codeLineNumbers: true,
+  layout: { widthMode: "fixed", width: 720, align: "right" },
+});
+
+// 增量编辑与同步
+eq("editSingle.docText", report.editSingle.docText, "## 标题\n\n正文\n");
+check(
+  "editSingle 已应用且无回声",
+  report.editSingle.applied && report.editSingle.echoUpdates === 0,
+);
+check(
+  "editSingle dirty 状态",
+  report.editSingle.dirty === true && report.editSingle.dirtyMessages.join() === "true",
+);
+eq("editMulti.docText", report.editMulti.docText, "标题\n\n**正文**\n");
+check("editMulti 已应用且无回声", report.editMulti.applied && report.editMulti.echoUpdates === 0);
+eq("externalUpdate.lastUpdate", report.externalUpdate.lastUpdate, "标题\n\n**正文**\n外部修改\n");
+check(
+  "externalUpdate 下发与 dirty",
+  report.externalUpdate.matches &&
+    report.externalUpdate.newUpdates === 1 &&
+    report.externalUpdate.dirtyLast === true,
+);
+check("desync 丢弃增量并回发宿主真值", report.desync.docUnchanged && report.desync.resyncSent);
+eq("afterResyncEdit", report.afterResyncEdit, "Z宿主被别人改了");
+check(
+  "invalidEdits 全部拒绝并对齐",
+  report.invalidEdits.docUnchanged &&
+    report.invalidEdits.resyncUpdates === 2 &&
+    report.invalidEdits.lastUpdateMatches,
+);
+eq("queuedEdits.docText", report.queuedEdits.docText, report.queuedEdits.expected);
+check(
+  "queuedEdits 串行应用且无回声",
+  report.queuedEdits.applied && report.queuedEdits.echoUpdates === 0,
+);
+eq("save.saveCalls", report.save.saveCalls, 1);
+eq("save.savedLatest", report.save.savedLatest, "Z宿主被别人改了ABC");
+check(
+  "save 等待队列并复位 dirty",
+  report.save.includesPendingEdit &&
+    report.save.status === "已保存 README.md" &&
+    report.save.dirtyAfterSave === false,
+);
+eq("undoRedo.afterD", report.undoRedo.afterD, "Z宿主被别人改了ABCD");
+check(
+  "undoRedo 撤销/重做一致且无回声",
+  report.undoRedo.afterUndoMatches &&
+    report.undoRedo.afterRedoMatches &&
+    report.undoRedo.echoUpdates === 0,
+);
+
+// 应用编辑失败与原生撤销
+check(
+  "applyEditFailure fail-unchanged 回发宿主真值",
+  report.applyEditFailure.failUnchanged.docUnchanged &&
+    report.applyEditFailure.failUnchanged.resyncUpdate &&
+    report.applyEditFailure.failUnchanged.newUpdates === 1 &&
+    report.applyEditFailure.failUnchanged.statusDelta === 0,
+);
+check(
+  "applyEditFailure fail-already-applied 不重复下发",
+  report.applyEditFailure.failAlready.docApplied &&
+    report.applyEditFailure.failAlready.newUpdates === 0 &&
+    report.applyEditFailure.failAlready.statusDelta === 0,
+);
+eq("applyEditFailure.afterRecover", report.applyEditFailure.afterRecover, "Z宿主被别人改了ABCDGH");
+check(
+  "nativeUndo 回放一致",
+  report.nativeUndo.matches && report.nativeUndo.lastUpdate === "Z宿主被别人改了ABC",
+);
+
+// 设置热更新与 dirty
+check(
+  "settingsHotUpdate 排版与块手柄热更新",
+  report.settingsHotUpdate.fontSize === 20 &&
+    report.settingsHotUpdate.wordWrap === true &&
+    report.settingsHotUpdate.lineHeight === 28 &&
+    report.settingsHotUpdate.showBlockHandle === true,
+);
+check(
+  "settingsHotUpdate 不改变已打开文档模式",
+  report.settingsHotUpdate.defaultModeUnchanged === "source",
+);
+deepEq("settingsHotUpdate.viewer", report.settingsHotUpdate.viewer, {
+  defaultMode: "live",
+  codeLineNumbers: false,
+  layout: { widthMode: "auto", width: 900, align: "center" },
+});
+check("settingsHotUpdate 忽略无关事件", report.settingsHotUpdate.unrelatedIgnored === true);
+deepEq("dirty 消息", report.dirty, { type: "dirty", dirty: true });
+
+// 外链 / 剪贴板 / 导出
+deepEq("sideEffects.openedSafe", report.sideEffects.openedSafe, ["https://example.com/a"]);
+check(
+  "sideEffects 拦截不安全链接",
+  report.sideEffects.blockedUnsafe && report.sideEffects.blockedMessage,
+);
+eq("sideEffects.clipboard", report.sideEffects.clipboard, "const a = 1;");
+eq("sideEffects.exported.path", report.sideEffects.exported.path, "/home/louis/proj/exported.md");
+eq("sideEffects.exported.content", report.sideEffects.exported.content, "# 导出内容\n");
+check(
+  "sideEffects 导出状态",
+  report.sideEffects.exportDialogCalls === 1 &&
+    report.sideEffects.exportStatus === "已导出 exported.md",
+);
+
+// 粘贴图片
+check(
+  "pasteImage 默认保存到 assets",
+  /^assets\/image-\d{8}-\d{6}-[0-9a-f]{8}\.png$/.test(report.pasteImage.assetsPath) &&
+    report.pasteImage.assetsPathOk &&
+    report.pasteImage.assetsFsPathOk,
+);
+check(
+  "pasteImage 字节与目录写入",
+  report.pasteImage.assetsBytesMatch && report.pasteImage.createdAssetsDir,
+);
+check(
+  "pasteImage 同目录与重名后缀",
+  /^image-\d{8}-\d{6}-[0-9a-f]{8}\.png$/.test(report.pasteImage.sameDirPath) &&
+    report.pasteImage.sameDirOk &&
+    report.pasteImage.conflictSuffixed,
+);
+deepEq(
+  "pasteImage 错误",
+  report.pasteImage.errors.map((e) => e.message),
+  ["图片数据格式无效", "不支持的图片格式"],
+);
+check(
+  "pasteImage 错误已回传",
+  report.pasteImage.badDataRejected && report.pasteImage.badTypeRejected,
+);
+
+// 命令
+deepEq("commandOpenWith", report.commandOpenWith, {
+  id: "vscode.openWith",
+  args: [
+    {
+      scheme: "file",
+      path: "/home/louis/proj/docs/guide.md",
+      fsPath: "/home/louis/proj/docs/guide.md",
+    },
+    "mdviewer.markdownEditor",
+  ],
+});
+eq("commandOpenWithNoTarget", report.commandOpenWithNoTarget, "没有可打开的 Markdown 文件");
+deepEq("commandSetDefault", report.commandSetDefault.updated, {
+  key: "workbench.editorAssociations",
+  value: {
+    "*.txt": "default",
+    "*.md": "mdviewer.markdownEditor",
+    "*.markdown": "mdviewer.markdownEditor",
+  },
+});
+deepEq("commandRestoreDefault", report.commandRestoreDefault.updated, {
+  key: "workbench.editorAssociations",
+  value: { "*.txt": "default" },
+});
+
+// dispose 与多编辑器
+check("dispose 清理", report.dispose.noMorePosts && report.dispose.listenersCleared);
+check("multiEditor 初始化", report.multiEditor.initAOk && report.multiEditor.initBOk);
+deepEq("multiEditor.afterA", report.multiEditor.afterA, {
+  doc: "共享\nA",
+  aUpdates: 0,
+  bLastUpdate: "共享\nA",
+});
+deepEq("multiEditor.afterB", report.multiEditor.afterB, {
+  doc: "共享\nAB",
+  bUpdates: 1,
+  aLastUpdate: "共享\nAB",
+});
+deepEq("multiEditor.afterStale", report.multiEditor.afterStale, {
+  doc: "共享\nAB",
+  bLastUpdate: "共享\nAB",
+});
+
+finish();

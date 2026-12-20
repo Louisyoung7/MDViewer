@@ -6,6 +6,14 @@
   "publisher": "louisyoung7",
   "license": "MIT",
   "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/louisyoung7/MDViewer.git"
+  },
+  "homepage": "https://github.com/louisyoung7/MDViewer#readme",
+  "bugs": {
+    "url": "https://github.com/louisyoung7/MDViewer/issues"
+  },
   "engines": {
     "vscode": "^1.90.0"
   },

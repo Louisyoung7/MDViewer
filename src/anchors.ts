@@ -47,7 +47,10 @@ function headingTextOf(raw: string, atx: boolean): string {
   } else {
     // Setext：最后一行是 === / --- 下划线
     const lines = raw.split("\n");
-    body = lines.slice(0, Math.max(1, lines.length - 1)).join(" ").trim();
+    body = lines
+      .slice(0, Math.max(1, lines.length - 1))
+      .join(" ")
+      .trim();
   }
   return stripInlineMarkdown(body).replace(/\s+/g, " ").trim();
 }
@@ -130,8 +133,7 @@ export function resolveAnchor(state: EditorState, href: string): HeadingAnchor |
   // 宽松匹配：手写标题里的标点 / 空格与 slug 规则不一致时再按 slug 归一化一次
   const normalized = slugifyHeading(frag);
   return (
-    headings.find(
-      (h) => h.slug.toLowerCase() === normalized || h.text.toLowerCase() === needle,
-    ) ?? null
+    headings.find((h) => h.slug.toLowerCase() === normalized || h.text.toLowerCase() === needle) ??
+    null
   );
 }

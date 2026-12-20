@@ -12,19 +12,14 @@
  * - 语法或渲染失败回退「代码块 + 错误提示」，点击即可进入源码修改，不影响继续编辑。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { type EditorState, type Range, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
+  type DecorationSet,
   EditorView,
   ViewPlugin,
   WidgetType,
-  type DecorationSet,
 } from "@codemirror/view";
-import {
-  StateEffect,
-  StateField,
-  type EditorState,
-  type Range,
-} from "@codemirror/state";
 import { parseCodeBlock } from "./code-block";
 import { createPreviewButton, svgIntrinsicSize } from "./preview-window";
 import { nextSvgPrefix, rewriteSvgIds, sanitizeSvg } from "./svg";
@@ -115,12 +110,9 @@ export function readMermaidTheme(): MermaidTheme {
     document.querySelector(".cm-scroller") ?? document.body ?? document.documentElement;
   const fontFamily = getComputedStyle(fontSource).fontFamily || "sans-serif";
 
-  const primary =
-    mode === "dark" ? mixColor(codeBg, accent, 0.26) : mixColor(codeBg, accent, 0.16);
-  const secondary =
-    mode === "dark" ? mixColor(bg, accent, 0.1) : mixColor(bg, accent, 0.08);
-  const note =
-    mode === "dark" ? mixColor(codeBg, accent, 0.18) : mixColor(codeBg, accent, 0.12);
+  const primary = mode === "dark" ? mixColor(codeBg, accent, 0.26) : mixColor(codeBg, accent, 0.16);
+  const secondary = mode === "dark" ? mixColor(bg, accent, 0.1) : mixColor(bg, accent, 0.08);
+  const note = mode === "dark" ? mixColor(codeBg, accent, 0.18) : mixColor(codeBg, accent, 0.12);
 
   const variables: Record<string, string> = {
     darkMode: mode === "dark" ? "true" : "false",
@@ -163,18 +155,7 @@ export function readMermaidTheme(): MermaidTheme {
     fontSize: "14px",
   };
 
-  const key = [
-    "v1",
-    mode,
-    bg,
-    codeBg,
-    fg,
-    fgStrong,
-    fgDim,
-    accent,
-    border,
-    fontFamily,
-  ].join("|");
+  const key = ["v1", mode, bg, codeBg, fg, fgStrong, fgDim, accent, border, fontFamily].join("|");
   return { key, mode, variables };
 }
 
@@ -190,10 +171,7 @@ let runtimePromise: Promise<MermaidRuntime> | null = null;
 function loadMermaidRuntime(): Promise<MermaidRuntime> {
   if (!runtimePromise) {
     runtimePromise = (async () => {
-      const [mermaidMod, purifyMod] = await Promise.all([
-        import("mermaid"),
-        import("dompurify"),
-      ]);
+      const [mermaidMod, purifyMod] = await Promise.all([import("mermaid"), import("dompurify")]);
       const mm = mermaidMod as unknown as {
         default?: { render?: MermaidRenderFn };
         render?: MermaidRenderFn;
@@ -446,9 +424,7 @@ class MermaidWidget extends WidgetType {
   }
   eq(other: MermaidWidget) {
     return (
-      other.code === this.code &&
-      other.theme.key === this.theme.key &&
-      other.below === this.below
+      other.code === this.code && other.theme.key === this.theme.key && other.below === this.below
     );
   }
   toDOM(view: EditorView) {

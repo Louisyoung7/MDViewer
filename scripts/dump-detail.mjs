@@ -28,6 +28,9 @@ function walk(node, depth) {
   const text = sample.slice(node.from, node.to).replace(/\n/g, "\\n");
   console.log("  ".repeat(depth) + name.padEnd(20) + JSON.stringify(text.slice(0, 30)));
   let ch = node.firstChild;
-  while (ch) { walk(ch, depth + 1); ch = ch.nextSibling; }
+  while (ch) {
+    walk(ch, depth + 1);
+    ch = ch.nextSibling;
+  }
 }
 walk(tree.topNode, 0);

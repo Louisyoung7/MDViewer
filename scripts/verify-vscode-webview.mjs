@@ -1,11 +1,13 @@
 import { chromium } from "playwright";
+import { createChecks, ensureDevServer } from "./lib/harness.mjs";
 
 /**
  * Webview 侧桥接验证：用假的 acquireVsCodeApi 模拟 VS Code webview 环境。
  * 验证：ready/init 握手、本地增量 edit、宿主 update 回放不回声、图片资源解析、
  * Ctrl+S/保存/导出/复制/外链消息、模式与光标持久化、独立文件功能被禁用。
  */
-const URL = "http://127.0.0.1:5173/";
+const server = await ensureDevServer();
+const URL = server.url;
 const browser = await chromium.launch({ headless: true });
 
 /** 默认宿主设置（与协议 EditorSettings 对应）；各用例可覆盖 */
@@ -135,8 +137,8 @@ const report = {};
     v.dispatch({ changes: { from: 0, to: 0, insert: "X" } });
   });
   await page.waitForTimeout(80);
-  const editsAfterSingle = await page.evaluate(() =>
-    window.__hostMessages.filter((m) => m.type === "edit").length,
+  const editsAfterSingle = await page.evaluate(
+    () => window.__hostMessages.filter((m) => m.type === "edit").length,
   );
   const lastEdit = (await hostMsgs()).filter((m) => m.type === "edit").at(-1);
   report.localSingleEdit = {
@@ -194,13 +196,13 @@ const report = {};
   await page.waitForTimeout(80);
   report.hostNotices = await page.evaluate(() => ({
     dirtyVisible: !document.getElementById("dirty-dot").hidden,
-    toast: document.getElementById("toast").hidden ? null : document.getElementById("toast").textContent,
+    toast: document.getElementById("toast").hidden
+      ? null
+      : document.getElementById("toast").textContent,
   }));
   await page.evaluate(() => window.postMessage({ type: "dirty", dirty: false }, "*"));
   await page.waitForTimeout(50);
-  report.dirtyHiddenAgain = await page.evaluate(
-    () => document.getElementById("dirty-dot").hidden,
-  );
+  report.dirtyHiddenAgain = await page.evaluate(() => document.getElementById("dirty-dot").hidden);
 
   // 保存：Ctrl+S 与保存按钮
   const savesBefore = (await hostMsgs()).filter((m) => m.type === "save").length;
@@ -553,8 +555,7 @@ const report = {};
     afterRemote,
     editsBeforeUndo: afterRemote.edits,
     afterUndo1,
-    undo1RemovedOnlyLocalGroup:
-      afterUndo1 === "第一行内容\nab远端" && afterUndo1.includes("远端"),
+    undo1RemovedOnlyLocalGroup: afterUndo1 === "第一行内容\nab远端" && afterUndo1.includes("远端"),
     undo1EditChanges: lastUndoEdit?.changes,
     undo1EditText: lastUndoEdit?.text,
     afterUndo2,
@@ -703,10 +704,7 @@ const report = {};
   const pasteReq = (await saveImageMsgs()).at(-1);
 
   await page.evaluate((requestId) => {
-    window.postMessage(
-      { type: "imageSaved", requestId, relativePath: "md-demo.svg" },
-      "*",
-    );
+    window.postMessage({ type: "imageSaved", requestId, relativePath: "md-demo.svg" }, "*");
   }, pasteReq?.requestId);
   await page.waitForTimeout(180);
   const afterPasteDoc = await docText();
@@ -746,18 +744,14 @@ const report = {};
   await page.waitForTimeout(120);
   const failReq = (await saveImageMsgs()).at(-1);
   await page.evaluate((requestId) => {
-    window.postMessage(
-      { type: "imageError", requestId, message: "磁盘已满（模拟）" },
-      "*",
-    );
+    window.postMessage({ type: "imageError", requestId, message: "磁盘已满（模拟）" }, "*");
   }, failReq?.requestId);
   await page.waitForTimeout(150);
   const afterError = {
     docUnchanged: (await docText()) === docBeforeError,
     editCountUnchanged:
-      (await page.evaluate(
-        () => window.__hostMessages.filter((m) => m.type === "edit").length,
-      )) === editCountBeforeError,
+      (await page.evaluate(() => window.__hostMessages.filter((m) => m.type === "edit").length)) ===
+      editCountBeforeError,
     toast: await page.evaluate(() => document.getElementById("toast").textContent),
     toastHidden: await page.evaluate(() => document.getElementById("toast").hidden),
   };
@@ -771,40 +765,34 @@ const report = {};
     return { x: r.left + 4, y: r.top + r.height / 2 };
   });
   const saveCountBeforeDrop = (await saveImageMsgs()).length;
-  await page.evaluate(
-    ({ x, y }) => {
-      const dt = new DataTransfer();
-      dt.items.add(new File([new Uint8Array([1, 2, 3, 4])], "drop.webp", { type: "image/webp" }));
-      const target = document.querySelector(".cm-content");
-      for (const type of ["dragenter", "dragover"]) {
-        const ev = new DragEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: dt,
-          clientX: x,
-          clientY: y,
-        });
-        target.dispatchEvent(ev);
-      }
-      const drop = new DragEvent("drop", {
+  await page.evaluate(({ x, y }) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array([1, 2, 3, 4])], "drop.webp", { type: "image/webp" }));
+    const target = document.querySelector(".cm-content");
+    for (const type of ["dragenter", "dragover"]) {
+      const ev = new DragEvent(type, {
         bubbles: true,
         cancelable: true,
         dataTransfer: dt,
         clientX: x,
         clientY: y,
       });
-      target.dispatchEvent(drop);
-      window.__dropPrevented = drop.defaultPrevented;
-    },
-    dropTarget,
-  );
+      target.dispatchEvent(ev);
+    }
+    const drop = new DragEvent("drop", {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: dt,
+      clientX: x,
+      clientY: y,
+    });
+    target.dispatchEvent(drop);
+    window.__dropPrevented = drop.defaultPrevented;
+  }, dropTarget);
   await page.waitForTimeout(120);
   const dropReq = (await saveImageMsgs()).at(-1);
   await page.evaluate((requestId) => {
-    window.postMessage(
-      { type: "imageSaved", requestId, relativePath: "assets/drop.webp" },
-      "*",
-    );
+    window.postMessage({ type: "imageSaved", requestId, relativePath: "assets/drop.webp" }, "*");
   }, dropReq?.requestId);
   await page.waitForTimeout(150);
   const afterDropDoc = await docText();
@@ -833,9 +821,7 @@ const report = {};
     afterPasteDoc,
     pasteInserted: afterPasteDoc.endsWith("![](md-demo.svg)"),
     pasteEditChanges: pasteEdit?.changes?.length,
-    cursorAfterPaste: await page.evaluate(
-      () => window.__editor.view.state.selection.main.head,
-    ),
+    cursorAfterPaste: await page.evaluate(() => window.__editor.view.state.selection.main.head),
     renderedAfterPaste,
     afterError,
     drop: {
@@ -863,7 +849,8 @@ const report = {};
       const editor = getComputedStyle(document.querySelector(".cm-editor"));
       const outline = getComputedStyle(document.querySelector(".outline"));
       return {
-        colorScheme: getComputedStyle(document.documentElement).colorScheme + " / " + body.colorScheme,
+        colorScheme:
+          getComputedStyle(document.documentElement).colorScheme + " / " + body.colorScheme,
         bodyBg: body.backgroundColor,
         bodyFg: body.color,
         editorBg: editor.backgroundColor,
@@ -1188,8 +1175,8 @@ const report = {};
   const afterEndCursor = await page.evaluate(() => ({
     blockWidgets: document.querySelectorAll(".cm-md-math-block").length,
     blockKatex: document.querySelectorAll(".cm-md-math-block .katex").length,
-    sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
-      l.textContent.trim() === "$$",
+    sourceVisible: [...document.querySelectorAll(".cm-line")].some(
+      (l) => l.textContent.trim() === "$$",
     ),
   }));
   report.mathBoundary = { initial, afterClick, afterEndCursor, errors };
@@ -1346,7 +1333,10 @@ const report = {};
     const v = window.__editor.view;
     const line = v.state.doc.lineAt(v.state.selection.main.head);
     const headingLine =
-      v.state.doc.toString().split("\n").findIndex((t) => t === "## 快速开始") + 1;
+      v.state.doc
+        .toString()
+        .split("\n")
+        .findIndex((t) => t === "## 快速开始") + 1;
     return {
       line: line.number,
       lineText: line.text,
@@ -1404,8 +1394,7 @@ const report = {};
   let dragSelection = null;
   let linkTextClick = null;
   if (linkGeometry) {
-    const { lineRight, lineY, lineWidth, linkLeft, linkY, linkCenterX, linkWidth } =
-      linkGeometry;
+    const { lineRight, lineY, lineWidth, linkLeft, linkY, linkCenterX, linkWidth } = linkGeometry;
     // 点该行远右侧空白：不跳转，正常把光标放到这一行
     await page.mouse.click(lineRight - 20, lineY);
     await page.waitForTimeout(250);
@@ -1445,7 +1434,10 @@ const report = {};
       const v = window.__editor.view;
       const line = v.state.doc.lineAt(v.state.selection.main.head);
       const headingLine =
-        v.state.doc.toString().split("\n").findIndex((t) => t === "## 快速开始") + 1;
+        v.state.doc
+          .toString()
+          .split("\n")
+          .findIndex((t) => t === "## 快速开始") + 1;
       return { line: line.number, headingLine };
     });
     linkGeometry.linkWidth = linkWidth;
@@ -1626,7 +1618,8 @@ const report = {};
     );
 
   const initial = await page.evaluate(() => {
-    const codeLine = (text) => [...document.querySelectorAll(".cm-line")].find((l) => l.textContent.includes(text));
+    const codeLine = (text) =>
+      [...document.querySelectorAll(".cm-line")].find((l) => l.textContent.includes(text));
     const numbered = [...document.querySelectorAll(".cm-line.cm-md-code-line")];
     const firstNumbered = numbered[0];
     const pseudo = firstNumbered ? getComputedStyle(firstNumbered, "::before") : null;
@@ -1649,7 +1642,8 @@ const report = {};
       fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
         l.textContent.includes("```"),
       ),
-      headerHeight: document.querySelector(".cm-md-code-head")?.getBoundingClientRect().height ?? null,
+      headerHeight:
+        document.querySelector(".cm-md-code-head")?.getBoundingClientRect().height ?? null,
       toolsInsideHead: [...document.querySelectorAll(".cm-md-code-tools")].every(
         (t) => !!t.closest(".cm-md-code-head"),
       ),
@@ -1688,7 +1682,10 @@ const report = {};
       hasInput: !!menu.querySelector(".cm-md-lang-input"),
       lineNumberChecked: menu.querySelector(".cm-md-lang-linenos input")?.checked,
       insideViewport:
-        rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
+        rect.left >= 0 &&
+        rect.top >= 0 &&
+        rect.right <= window.innerWidth &&
+        rect.bottom <= window.innerHeight,
       tailCount: document.querySelectorAll(".cm-md-code-tail").length,
       fencesVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
         l.textContent.includes("```"),
@@ -2000,7 +1997,6 @@ const report = {};
   await page.close();
 }
 
-
 /* ================= 页面 10：内联 SVG 渲染与安全清洗 ================= */
 {
   const { page, errors } = await newPage();
@@ -2013,22 +2009,22 @@ const report = {};
     '<img src="md-demo.svg" alt="HTML SVG">',
     "",
     '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">',
-    '  <defs>',
+    "  <defs>",
     '    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">',
     '      <stop offset="0" stop-color="#ff0000"/>',
     '      <stop offset="1" stop-color="#0000ff"/>',
-    '    </linearGradient>',
+    "    </linearGradient>",
     '    <clipPath id="clip"><rect width="120" height="60"/></clipPath>',
-    '  </defs>',
-    '  <style>.label { fill: currentColor; } .cm-content { display: none; } #box { stroke: #00ff00; } :root { --svg-accent: #123456; }</style>',
+    "  </defs>",
+    "  <style>.label { fill: currentColor; } .cm-content { display: none; } #box { stroke: #00ff00; } :root { --svg-accent: #123456; }</style>",
     '  <rect id="box" class="label" width="120" height="60" fill="url(#g)" clip-path="url(#clip)"/>',
     '  <text class="label" x="10" y="35">A</text>',
-    '</svg>',
+    "</svg>",
     "",
     '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">',
     '  <defs><linearGradient id="g"><stop offset="0" stop-color="#00ff00"/></linearGradient></defs>',
     '  <rect width="120" height="60" fill="url(#g)"/>',
-    '</svg>',
+    "</svg>",
     "",
     "<div>",
     '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><circle cx="20" cy="20" r="10" fill="#ffaa00"/></svg>',
@@ -2069,7 +2065,6 @@ const report = {};
   const initial = await page.evaluate(() => {
     const blocks = [...document.querySelectorAll(".cm-md-svg-block")];
     const rendered = blocks.filter((b) => b.dataset.svgRendered === "true");
-    const errorsEls = blocks.filter((b) => b.classList.contains("cm-md-svg-error"));
     const infoOf = (b) => {
       const sr = b.shadowRoot;
       const svg = sr?.querySelector("svg");
@@ -2239,7 +2234,8 @@ const report = {};
     if (freshPoint) await page.mouse.click(freshPoint.x, freshPoint.y);
     await page.waitForTimeout(400);
     return page.evaluate((kind) => {
-      const sourceText = kind === "md" ? "![图片 SVG](md-demo.svg)" : '<img src="md-demo.svg" alt="HTML SVG">';
+      const sourceText =
+        kind === "md" ? "![图片 SVG](md-demo.svg)" : '<img src="md-demo.svg" alt="HTML SVG">';
       const sourceLine = [...document.querySelectorAll(".cm-line")].find((l) =>
         l.textContent.includes(sourceText),
       );
@@ -2409,7 +2405,9 @@ const report = {};
         : null,
       docUnchanged: window.__editor.view.state.doc.toString() === expected,
       scrollerW: Math.round(scroller?.getBoundingClientRect().width ?? 0),
-      contentW: Math.round(document.querySelector(".cm-content")?.getBoundingClientRect().width ?? 0),
+      contentW: Math.round(
+        document.querySelector(".cm-content")?.getBoundingClientRect().width ?? 0,
+      ),
     };
   }, mermaidDoc);
 
@@ -2418,7 +2416,9 @@ const report = {};
       const b = document.querySelector(".cm-md-mermaid-block[data-mermaid-state='rendered']");
       const sr = b?.querySelector(".cm-md-mermaid-canvas")?.shadowRoot;
       const svg = sr?.querySelector("svg");
-      const fills = [...(sr?.querySelectorAll("rect") ?? [])].slice(0, 4).map((r) => getComputedStyle(r).fill);
+      const fills = [...(sr?.querySelectorAll("rect") ?? [])]
+        .slice(0, 4)
+        .map((r) => getComputedStyle(r).fill);
       return {
         mode: b?.dataset.mermaidTheme ?? null,
         fills,
@@ -2512,14 +2512,20 @@ const report = {};
     { timeout: 8000 },
   );
   await page.waitForTimeout(250);
-  const restored = await page.evaluate((expected) => ({
-    blockCount: document.querySelectorAll(".cm-md-mermaid-block").length,
-    renderedCount: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='rendered']").length,
-    errorCount: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='error']").length,
-    belowCount: document.querySelectorAll(".cm-md-mermaid-block.cm-md-mermaid-below").length,
-    stats: window.__mdMermaidStats(),
-    docUnchanged: window.__editor.view.state.doc.toString() === expected,
-  }), mermaidDoc);
+  const restored = await page.evaluate(
+    (expected) => ({
+      blockCount: document.querySelectorAll(".cm-md-mermaid-block").length,
+      renderedCount: document.querySelectorAll(
+        ".cm-md-mermaid-block[data-mermaid-state='rendered']",
+      ).length,
+      errorCount: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='error']")
+        .length,
+      belowCount: document.querySelectorAll(".cm-md-mermaid-block.cm-md-mermaid-below").length,
+      stats: window.__mdMermaidStats(),
+      docUnchanged: window.__editor.view.state.doc.toString() === expected,
+    }),
+    mermaidDoc,
+  );
 
   // 修改源码后离开：按新源码重新渲染
   await page.evaluate(() => {
@@ -2568,23 +2574,27 @@ const report = {};
   });
   if (errClickPoint) await page.mouse.click(errClickPoint.x, errClickPoint.y);
   await page.waitForTimeout(450);
-  const errorClick = await page.evaluate((expected) => {
-    const v = window.__editor.view;
-    const pos = v.state.selection.main.head;
-    return {
-      lineText: v.state.doc.lineAt(pos).text,
-      codeHeads: document.querySelectorAll(".cm-md-code-head").length,
-      badge: document.querySelector(".cm-md-lang-badge")?.textContent ?? null,
-      rawErrorVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
-        l.textContent.includes("A --> --> B"),
-      ),
-      errorBlocks: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='error']").length,
-      errorBelow: document.querySelectorAll(
-        ".cm-md-mermaid-block[data-mermaid-state='error'].cm-md-mermaid-below",
-      ).length,
-      docUnchanged: v.state.doc.toString() === expected,
-    };
-  }, mermaidDoc.replace("开始节点", "新开始节点"));
+  const errorClick = await page.evaluate(
+    (expected) => {
+      const v = window.__editor.view;
+      const pos = v.state.selection.main.head;
+      return {
+        lineText: v.state.doc.lineAt(pos).text,
+        codeHeads: document.querySelectorAll(".cm-md-code-head").length,
+        badge: document.querySelector(".cm-md-lang-badge")?.textContent ?? null,
+        rawErrorVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
+          l.textContent.includes("A --> --> B"),
+        ),
+        errorBlocks: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='error']")
+          .length,
+        errorBelow: document.querySelectorAll(
+          ".cm-md-mermaid-block[data-mermaid-state='error'].cm-md-mermaid-below",
+        ).length,
+        docUnchanged: v.state.doc.toString() === expected,
+      };
+    },
+    mermaidDoc.replace("开始节点", "新开始节点"),
+  );
   await page.evaluate(() => {
     const v = window.__editor.view;
     v.dispatch({ selection: { anchor: v.state.doc.length } });
@@ -2592,8 +2602,10 @@ const report = {};
   await page.waitForTimeout(900);
   const errorRestored = await page.evaluate(() => ({
     blockCount: document.querySelectorAll(".cm-md-mermaid-block").length,
-    errorBlocks: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='error']").length,
-    renderedCount: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='rendered']").length,
+    errorBlocks: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='error']")
+      .length,
+    renderedCount: document.querySelectorAll(".cm-md-mermaid-block[data-mermaid-state='rendered']")
+      .length,
     belowCount: document.querySelectorAll(".cm-md-mermaid-block.cm-md-mermaid-below").length,
   }));
 
@@ -2637,7 +2649,9 @@ const report = {};
     resources: performance
       .getEntriesByType("resource")
       .map((r) => r.name)
-      .filter((n) => /(node_modules\/\.vite\/deps\/(mermaid|dompurify)|mermaid\.js|dompurify\.js)/i.test(n)),
+      .filter((n) =>
+        /(node_modules\/\.vite\/deps\/(mermaid|dompurify)|mermaid\.js|dompurify\.js)/i.test(n),
+      ),
   }));
   await page.evaluate(
     (text) => window.postMessage({ type: "update", text }, "*"),
@@ -2646,18 +2660,25 @@ const report = {};
   await page.waitForFunction(
     () => {
       const b = document.querySelector(".cm-md-mermaid-block");
-      return b?.dataset.mermaidState === "rendered" && !!b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.querySelector("svg");
+      return (
+        b?.dataset.mermaidState === "rendered" &&
+        !!b.querySelector(".cm-md-mermaid-canvas")?.shadowRoot?.querySelector("svg")
+      );
     },
     null,
     { timeout: 15000 },
   );
   const after = await page.evaluate(() => ({
-    blocks: [...document.querySelectorAll(".cm-md-mermaid-block")].map((b) => b.dataset.mermaidState),
+    blocks: [...document.querySelectorAll(".cm-md-mermaid-block")].map(
+      (b) => b.dataset.mermaidState,
+    ),
     stats: window.__mdMermaidStats(),
     resources: performance
       .getEntriesByType("resource")
       .map((r) => r.name)
-      .filter((n) => /(node_modules\/\.vite\/deps\/(mermaid|dompurify)|mermaid\.js|dompurify\.js)/i.test(n))
+      .filter((n) =>
+        /(node_modules\/\.vite\/deps\/(mermaid|dompurify)|mermaid\.js|dompurify\.js)/i.test(n),
+      )
       .map((n) => n.split("/").pop()),
     rendered: !!document
       .querySelector(".cm-md-mermaid-block")
@@ -2735,28 +2756,39 @@ const report = {};
   );
   await page.waitForTimeout(300);
 
-  const base = await page.evaluate((expected) => ({
-    svgOuter: document.querySelectorAll(".cm-md-svg-outer").length,
-    svgButtons: document.querySelectorAll(".cm-md-svg-outer > .cm-md-preview-btn").length,
-    svgErrorButtons: document.querySelectorAll(".cm-md-svg-error .cm-md-preview-btn").length,
-    svgErrorOuterBtn: [...document.querySelectorAll(".cm-md-svg-outer")]
-      .filter((o) => o.querySelector(".cm-md-svg-error"))
-      .map((o) => o.querySelectorAll(":scope > .cm-md-preview-btn").length),
-    imageButtons: document.querySelectorAll(".cm-md-image-wrap > .cm-md-preview-btn").length,
-    mermaidButtons: [...document.querySelectorAll(".cm-md-mermaid-block")].map((b) => {
-      const btn = b.querySelector(":scope > .cm-md-preview-btn");
-      return { state: b.dataset.mermaidState, hasBtn: !!btn, display: btn ? getComputedStyle(btn).display : null };
+  const base = await page.evaluate(
+    (expected) => ({
+      svgOuter: document.querySelectorAll(".cm-md-svg-outer").length,
+      svgButtons: document.querySelectorAll(".cm-md-svg-outer > .cm-md-preview-btn").length,
+      svgErrorButtons: document.querySelectorAll(".cm-md-svg-error .cm-md-preview-btn").length,
+      svgErrorOuterBtn: [...document.querySelectorAll(".cm-md-svg-outer")]
+        .filter((o) => o.querySelector(".cm-md-svg-error"))
+        .map((o) => o.querySelectorAll(":scope > .cm-md-preview-btn").length),
+      imageButtons: document.querySelectorAll(".cm-md-image-wrap > .cm-md-preview-btn").length,
+      mermaidButtons: [...document.querySelectorAll(".cm-md-mermaid-block")].map((b) => {
+        const btn = b.querySelector(":scope > .cm-md-preview-btn");
+        return {
+          state: b.dataset.mermaidState,
+          hasBtn: !!btn,
+          display: btn ? getComputedStyle(btn).display : null,
+        };
+      }),
+      cursor: window.__editor.view.state.selection.main.head,
+      docUnchanged: window.__editor.view.state.doc.toString() === expected,
     }),
-    cursor: window.__editor.view.state.selection.main.head,
-    docUnchanged: window.__editor.view.state.doc.toString() === expected,
-  }), previewDoc);
+    previewDoc,
+  );
 
   // 悬停显形
-  const svgOuter = page.locator(".cm-md-svg-outer", { has: page.locator(".cm-md-svg-block.cm-md-svg-rendered") }).first();
+  const svgOuter = page
+    .locator(".cm-md-svg-outer", { has: page.locator(".cm-md-svg-block.cm-md-svg-rendered") })
+    .first();
   await svgOuter.scrollIntoViewIfNeeded();
   await svgOuter.hover();
   await page.waitForTimeout(200);
-  const svgBtnOpacity = await svgOuter.locator(":scope > .cm-md-preview-btn").evaluate((b) => getComputedStyle(b).opacity);
+  const svgBtnOpacity = await svgOuter
+    .locator(":scope > .cm-md-preview-btn")
+    .evaluate((b) => getComputedStyle(b).opacity);
   await svgOuter.locator(":scope > .cm-md-preview-btn").click();
   await page.waitForTimeout(250);
 
@@ -2789,11 +2821,14 @@ const report = {};
     });
 
   const svgOpen = await readPreview();
-  const afterSvgOpen = await page.evaluate((expected) => ({
-    cursor: window.__editor.view.state.selection.main.head,
-    codeHeads: document.querySelectorAll(".cm-md-code-head").length,
-    docUnchanged: window.__editor.view.state.doc.toString() === expected,
-  }), previewDoc);
+  const afterSvgOpen = await page.evaluate(
+    (expected) => ({
+      cursor: window.__editor.view.state.selection.main.head,
+      codeHeads: document.querySelectorAll(".cm-md-code-head").length,
+      docUnchanged: window.__editor.view.state.doc.toString() === expected,
+    }),
+    previewDoc,
+  );
 
   // 缩放按钮
   await page.click('[data-preview-action="zoom-in"]');
@@ -2817,7 +2852,9 @@ const report = {};
   const svgWheel = await readPreview();
   await page.mouse.move(bodyBox.x + bodyBox.width / 2, bodyBox.y + bodyBox.height / 2);
   await page.mouse.down();
-  await page.mouse.move(bodyBox.x + bodyBox.width / 2 + 60, bodyBox.y + bodyBox.height / 2 + 40, { steps: 4 });
+  await page.mouse.move(bodyBox.x + bodyBox.width / 2 + 60, bodyBox.y + bodyBox.height / 2 + 40, {
+    steps: 4,
+  });
   await page.mouse.up();
   await page.waitForTimeout(120);
   const svgPan = await readPreview();
@@ -2840,36 +2877,53 @@ const report = {};
   await mermaidBlock.scrollIntoViewIfNeeded();
   await mermaidBlock.hover();
   await page.waitForTimeout(200);
-  const mermaidBtnOpacity = await mermaidBlock.locator(":scope > .cm-md-preview-btn").evaluate((b) => getComputedStyle(b).opacity);
-  const mermaidCursorBefore = await page.evaluate(() => window.__editor.view.state.selection.main.head);
+  const mermaidBtnOpacity = await mermaidBlock
+    .locator(":scope > .cm-md-preview-btn")
+    .evaluate((b) => getComputedStyle(b).opacity);
+  const mermaidCursorBefore = await page.evaluate(
+    () => window.__editor.view.state.selection.main.head,
+  );
   await mermaidBlock.locator(":scope > .cm-md-preview-btn").click();
   await page.waitForTimeout(250);
   const mermaidOpen = await readPreview();
   await page.click('[data-preview-action="zoom-in"]');
   await page.waitForTimeout(120);
   const mermaidZoomIn = await readPreview();
-  const afterMermaidOpen = await page.evaluate((expected) => ({
-    cursor: window.__editor.view.state.selection.main.head,
-    codeHeads: document.querySelectorAll(".cm-md-code-head").length,
-    states: [...document.querySelectorAll(".cm-md-mermaid-block")].map((b) => b.dataset.mermaidState),
-    docUnchanged: window.__editor.view.state.doc.toString() === expected,
-  }), previewDoc);
+  const afterMermaidOpen = await page.evaluate(
+    (expected) => ({
+      cursor: window.__editor.view.state.selection.main.head,
+      codeHeads: document.querySelectorAll(".cm-md-code-head").length,
+      states: [...document.querySelectorAll(".cm-md-mermaid-block")].map(
+        (b) => b.dataset.mermaidState,
+      ),
+      docUnchanged: window.__editor.view.state.doc.toString() === expected,
+    }),
+    previewDoc,
+  );
   await page.click('[data-preview-action="close"]');
   await page.waitForTimeout(150);
-  const afterMermaidClose = await page.evaluate(() => !document.querySelector(".md-preview-backdrop[data-preview-root]"));
+  const afterMermaidClose = await page.evaluate(
+    () => !document.querySelector(".md-preview-backdrop[data-preview-root]"),
+  );
 
   // 引用 SVG 图片（<img>）：打开图片预览，点击遮罩关闭
-  const imageWrap = page.locator(".cm-md-image-wrap", { has: page.locator('img[src*=".svg"]') }).first();
+  const imageWrap = page
+    .locator(".cm-md-image-wrap", { has: page.locator('img[src*=".svg"]') })
+    .first();
   await imageWrap.scrollIntoViewIfNeeded();
   await imageWrap.hover();
   await page.waitForTimeout(200);
-  const imageBtnOpacity = await imageWrap.locator(":scope > .cm-md-preview-btn").evaluate((b) => getComputedStyle(b).opacity);
+  const imageBtnOpacity = await imageWrap
+    .locator(":scope > .cm-md-preview-btn")
+    .evaluate((b) => getComputedStyle(b).opacity);
   await imageWrap.locator(":scope > .cm-md-preview-btn").click();
   await page.waitForTimeout(300);
   const imageOpen = await readPreview();
   await page.mouse.click(5, 5);
   await page.waitForTimeout(150);
-  const afterImageClose = await page.evaluate(() => !document.querySelector(".md-preview-backdrop[data-preview-root]"));
+  const afterImageClose = await page.evaluate(
+    () => !document.querySelector(".md-preview-backdrop[data-preview-root]"),
+  );
 
   report.previewWindow = {
     base,
@@ -2887,16 +2941,25 @@ const report = {};
       dblActual: svgDblActual,
       afterClose: afterSvgClose,
       checks: {
-        openedSvg: svgOpen?.kind === "svg" && svgOpen?.title === "SVG 预览" && svgOpen?.hasShadowSvg === true,
+        openedSvg:
+          svgOpen?.kind === "svg" &&
+          svgOpen?.title === "SVG 预览" &&
+          svgOpen?.hasShadowSvg === true,
         cursorAndDocUntouched:
           afterSvgOpen.cursor === base.cursor &&
           afterSvgOpen.codeHeads === 0 &&
           afterSvgOpen.docUnchanged === true,
-        zoomInGrows: (svgZoomIn?.scale ?? 0) > (svgOpen?.scale ?? 0) && (svgZoomIn?.zoomPct ?? 0) > (svgOpen?.zoomPct ?? 0),
+        zoomInGrows:
+          (svgZoomIn?.scale ?? 0) > (svgOpen?.scale ?? 0) &&
+          (svgZoomIn?.zoomPct ?? 0) > (svgOpen?.zoomPct ?? 0),
         zoomOutShrinks: (svgZoomOut?.scale ?? 0) < (svgZoomIn?.scale ?? 0),
         actualIs100: svgActual?.zoom === "100%" && Math.abs((svgActual?.scale ?? 0) - 1) < 0.001,
-        fitRestores: svgFit?.zoom === svgOpen?.zoom && Math.abs((svgFit?.scale ?? 0) - (svgOpen?.scale ?? 0)) < 0.001,
-        wheelZooms: (svgWheel?.scale ?? 0) > (svgFit?.scale ?? 0) && svgWheel?.transform !== svgFit?.transform,
+        fitRestores:
+          svgFit?.zoom === svgOpen?.zoom &&
+          Math.abs((svgFit?.scale ?? 0) - (svgOpen?.scale ?? 0)) < 0.001,
+        wheelZooms:
+          (svgWheel?.scale ?? 0) > (svgFit?.scale ?? 0) &&
+          svgWheel?.transform !== svgFit?.transform,
         panMoves: svgPan?.transform !== svgWheel?.transform,
         dblTogglesFit: svgDblFit?.zoom === svgOpen?.zoom,
         dblTogglesActual: svgDblActual?.zoom === "100%",
@@ -2910,11 +2973,16 @@ const report = {};
       afterOpen: afterMermaidOpen,
       afterClose: afterMermaidClose,
       checks: {
-        opened: mermaidOpen?.kind === "mermaid" && mermaidOpen?.hasShadowSvg === true && mermaidOpen?.subtitle === "flowchart LR",
+        opened:
+          mermaidOpen?.kind === "mermaid" &&
+          mermaidOpen?.hasShadowSvg === true &&
+          mermaidOpen?.subtitle === "flowchart LR",
         zoomInGrows: (mermaidZoomIn?.scale ?? 0) > (mermaidOpen?.scale ?? 0),
-        cursorUntouched: afterMermaidOpen.cursor === mermaidCursorBefore && afterMermaidOpen.codeHeads === 0,
+        cursorUntouched:
+          afterMermaidOpen.cursor === mermaidCursorBefore && afterMermaidOpen.codeHeads === 0,
         statesUnchanged:
-          afterMermaidOpen.states.join(",") === "rendered,error" && afterMermaidOpen.docUnchanged === true,
+          afterMermaidOpen.states.join(",") === "rendered,error" &&
+          afterMermaidOpen.docUnchanged === true,
         closedByButton: afterMermaidClose === true,
       },
     },
@@ -2923,7 +2991,10 @@ const report = {};
       open: imageOpen,
       afterClose: afterImageClose,
       checks: {
-        opened: imageOpen?.kind === "image" && imageOpen?.hasShadowImg === true && imageOpen?.imgNaturalW > 0,
+        opened:
+          imageOpen?.kind === "image" &&
+          imageOpen?.hasShadowImg === true &&
+          imageOpen?.imgNaturalW > 0,
         closedByBackdrop: afterImageClose === true,
       },
     },
@@ -2936,7 +3007,8 @@ const report = {};
 {
   const { page, errors } = await newPage();
   const tableDoc = [
-    "# 表格增强", "",
+    "# 表格增强",
+    "",
     "| 名称 | 值 | 备注 |",
     "| :--- | :---: | ---: |",
     "| **粗体** | `code` | [链接](https://example.com) |",
@@ -2945,11 +3017,22 @@ const report = {};
     "| 第三行 | x | y |",
     "尾部正文",
   ].join("\n");
-  await page.evaluate(({ text, settings }) => window.postMessage({
-    type: "init", text, fileName: "table.md",
-    resourceBase: location.origin + "/", resourceRoot: location.origin + "/",
-    dirty: false, settings,
-  }, "*"), { text: tableDoc, settings: defaultSettings });
+  await page.evaluate(
+    ({ text, settings }) =>
+      window.postMessage(
+        {
+          type: "init",
+          text,
+          fileName: "table.md",
+          resourceBase: location.origin + "/",
+          resourceRoot: location.origin + "/",
+          dirty: false,
+          settings,
+        },
+        "*",
+      ),
+    { text: tableDoc, settings: defaultSettings },
+  );
   await page.waitForTimeout(800); // KaTeX 动态 chunk 首次加载
 
   const initial = await page.evaluate(() => ({
@@ -2961,7 +3044,9 @@ const report = {};
     code: document.querySelectorAll(".cm-md-table code").length,
     del: document.querySelectorAll(".cm-md-table del").length,
     links: [...document.querySelectorAll(".cm-md-table a")].map((a) => a.getAttribute("href")),
-    aligns: [...document.querySelectorAll(".cm-md-table th")].map((e) => getComputedStyle(e).textAlign),
+    aligns: [...document.querySelectorAll(".cm-md-table th")].map(
+      (e) => getComputedStyle(e).textAlign,
+    ),
     editCount: window.__hostMessages.filter((m) => m.type === "edit").length,
   }));
 
@@ -3006,17 +3091,21 @@ const report = {};
   const expected = afterCol.doc;
   await page.evaluate((text) => window.postMessage({ type: "update", text }, "*"), expected);
   await page.waitForTimeout(180);
-  const remote = await page.evaluate((text) => ({
-    docMatches: window.__editor.view.state.doc.toString() === text,
-    editCount: window.__hostMessages.filter((m) => m.type === "edit").length,
-    cursor: window.__editor.view.state.selection.main.head,
-  }), expected);
+  const remote = await page.evaluate(
+    (text) => ({
+      docMatches: window.__editor.view.state.doc.toString() === text,
+      editCount: window.__hostMessages.filter((m) => m.type === "edit").length,
+      cursor: window.__editor.view.state.selection.main.head,
+    }),
+    expected,
+  );
 
   await page.keyboard.press("Control+z");
   await page.waitForTimeout(180);
   const afterUndo = await page.evaluate(() => ({
     header: window.__editor.view.state.doc.toString().split("\n")[2],
-    docUnchangedFromRemote: window.__editor.view.state.doc.toString() !== window.__hostMessages.at(-1)?.text,
+    docUnchangedFromRemote:
+      window.__editor.view.state.doc.toString() !== window.__hostMessages.at(-1)?.text,
   }));
 
   // 行/列握柄：无需先点单元格，列专属菜单直接插列并保留单元格内容
@@ -3037,24 +3126,45 @@ const report = {};
   report.webviewTable = {
     initial,
     editing,
-    committed: { tables: committed.tables, editors: committed.editors, hasText: committed.hasText, editCount: committed.edits.length },
+    committed: {
+      tables: committed.tables,
+      editors: committed.editors,
+      hasText: committed.hasText,
+      editCount: committed.edits.length,
+    },
     colEditChanges: afterCol.edits.at(-1)?.changes?.length ?? 0,
     remote,
     afterUndo,
     handleMenu,
     afterHandleCol: { header: afterHandleCol.header, edits: afterHandleCol.edits },
     checks: {
-      inlineRendered: initial.strong === 1 && initial.em === 1 && initial.code === 1 && initial.del === 1 &&
-        initial.links.includes("https://example.com") && initial.aligns.join(",") === "left,center,right",
+      inlineRendered:
+        initial.strong === 1 &&
+        initial.em === 1 &&
+        initial.code === 1 &&
+        initial.del === 1 &&
+        initial.links.includes("https://example.com") &&
+        initial.aligns.join(",") === "left,center,right",
       mathRendered: initial.katex === 3 && initial.mathErrors === 0,
-      clickEditsInPlace: editing.tables === 1 && editing.editors === 1 && editing.editorText === "`code`" &&
-        editing.otherKatex === 3 && editing.tools === 1,
-      cellEditWrittenBack: committed.tables === 1 && committed.editors === 0 && committed.hasText &&
+      clickEditsInPlace:
+        editing.tables === 1 &&
+        editing.editors === 1 &&
+        editing.editorText === "`code`" &&
+        editing.otherKatex === 3 &&
+        editing.tools === 1,
+      cellEditWrittenBack:
+        committed.tables === 1 &&
+        committed.editors === 0 &&
+        committed.hasText &&
         committed.edits.length === 1,
       colWrittenBack: afterCol.header.split("|").length === 6 && afterCol.edits.length > 0,
-      remoteNoEcho: remote.docMatches && remote.editCount === afterCol.edits.length && remote.cursor === afterCol.cursor,
+      remoteNoEcho:
+        remote.docMatches &&
+        remote.editCount === afterCol.edits.length &&
+        remote.cursor === afterCol.cursor,
       undoRestored: afterUndo.header.split("|").length === 5,
-      handleColInsert: handleMenu.kind === "col" &&
+      handleColInsert:
+        handleMenu.kind === "col" &&
         handleMenu.items.join(",") === "在左边插入一列,在右边插入一列,删除列,居左,居中,居右" &&
         afterHandleCol.header.split("|").length === 6 &&
         afterHandleCol.doc.includes("**粗体**") &&
@@ -3067,5 +3177,837 @@ const report = {};
   await page.close();
 }
 
-console.log(JSON.stringify(report, null, 2));
 await browser.close();
+await server.close();
+
+const { check, deepEq, finish } = createChecks();
+const r = report;
+const allTrue = (obj) => Object.values(obj).every(Boolean);
+
+// 页面报错
+deepEq("页面 1 无报错", r.page1Errors, []);
+deepEq("页面 2 无报错", r.page2Errors, []);
+
+// 握手与初始文档
+check(
+  "webview 握手与独立文件功能隐藏",
+  r.handshake.readySent &&
+    r.handshake.fileManagerDisabled &&
+    r.handshake.openHidden &&
+    r.handshake.resetHidden &&
+    r.handshake.settingsHidden &&
+    r.handshake.saveVisible &&
+    r.handshake.initialDoc === "",
+);
+check(
+  "init 初始化文档与界面",
+  r.init.name === "README.md" &&
+    r.init.docMatches &&
+    r.init.stat === "11 行 · 119 字" &&
+    r.init.cursorLine === 2 &&
+    r.init.firstLineRendered.includes("标题") &&
+    r.init.headingClass &&
+    r.init.outlineRows === 1 &&
+    r.init.dirtyHidden &&
+    r.init.langBadge === "ts" &&
+    r.init.images.length === 2 &&
+    r.init.images.every((i) => i.w === 640 && i.src.endsWith("/md-demo.svg") && i.href === i.src),
+  JSON.stringify(r.init),
+);
+deepEq("本地单次编辑", r.localSingleEdit, {
+  editsCount: 1,
+  changes: [{ from: 0, to: 0, insert: "X" }],
+  textStartsX: true,
+});
+check(
+  "本地多次编辑",
+  r.localMultiEdit.changes.length === 2 &&
+    r.localMultiEdit.changes[0].from === 0 &&
+    r.localMultiEdit.changes[0].to === 1 &&
+    r.localMultiEdit.changes[0].insert === "" &&
+    r.localMultiEdit.changes[1].from === 120 &&
+    r.localMultiEdit.changes[1].to === 120 &&
+    r.localMultiEdit.changes[1].insert === "尾" &&
+    r.localMultiEdit.sorted,
+);
+check(
+  "宿主更新回放不回声",
+  r.remoteUpdate.docMatches &&
+    r.remoteUpdate.cursorAfter === 3 &&
+    r.remoteUpdate.editCountBefore === 2 &&
+    r.remoteUpdate.editCountAfter === 2,
+);
+check(
+  "宿主通知",
+  r.hostNotices.dirtyVisible && r.hostNotices.toast === "已保存 README.md" && r.dirtyHiddenAgain,
+);
+check(
+  "保存快捷键与按钮",
+  r.save.savesBefore === 0 && r.save.savesAfterKey === 1 && r.save.savesAfterBtn === 2,
+);
+check("工具栏加粗", r.toolbarBold.docHasBold && r.toolbarBold.lastEditChanges === 1);
+deepEq("复制代码块消息", r.copyCode, {
+  msg: { type: "copyText", text: "const a = 1;" },
+  label: "已复制",
+});
+deepEq("打开外链消息", r.openLink, { type: "openLink", url: "https://example.com" });
+check("导出消息", r.exportMsg.suggestedName === "README.md" && r.exportMsg.hasText);
+deepEq("模式持久化", r.modePersist, { mode: "source", savedMode: "source" });
+
+// 主题跟随与排版热更新
+check(
+  "浅色主题变量",
+  r.themeFollow.light.bodyClass === "vscode-light" &&
+    r.themeFollow.light.bodyBg === "rgb(255, 255, 255)" &&
+    r.themeFollow.light.editorBg === "rgb(255, 255, 255)" &&
+    r.themeFollow.light.accentVar === "#005fb8" &&
+    r.themeFollow.light.menuBgVar === "#ffffff" &&
+    r.themeFollow.light.selectionBg === "#add6ff",
+  JSON.stringify(r.themeFollow.light),
+);
+check(
+  "深色主题变量",
+  r.themeFollow.dark.bodyClass === "vscode-dark" &&
+    r.themeFollow.dark.bodyBg === "rgb(30, 30, 30)" &&
+    r.themeFollow.dark.editorBg === "rgb(30, 30, 30)" &&
+    r.themeFollow.dark.accentVar === "#3794ff" &&
+    r.themeFollow.dark.menuBgVar === "#252526" &&
+    r.themeFollow.dark.selectionBg === "#264f78" &&
+    r.themeFollow.contrastBorder === "#ff0000",
+  JSON.stringify(r.themeFollow.dark),
+);
+check(
+  "排版热更新",
+  r.typographyHot.fontFamilyVar === '"Fira Code", monospace' &&
+    r.typographyHot.codeFontVar === '"Fira Code", monospace' &&
+    r.typographyHot.fontSizeVar === "18px" &&
+    r.typographyHot.lineHeightVar === "30px" &&
+    r.typographyHot.tabSizeVar === "2" &&
+    r.typographyHot.editorFontSize === "18px" &&
+    r.typographyHot.scrollerLineHeight === "30px" &&
+    r.typographyHot.contentWhiteSpace === "pre" &&
+    r.typographyHot.contentClass === "cm-content" &&
+    r.typographyHot.tabSizeComputed === "2",
+  JSON.stringify(r.typographyHot),
+);
+check(
+  "排版重置",
+  r.typographyReset.fontFamilyVar.includes("-apple-system") &&
+    r.typographyReset.codeFontVar === "" &&
+    r.typographyReset.fontSizeVar === "14px" &&
+    r.typographyReset.lineHeightVar === "1.78" &&
+    r.typographyReset.tabSizeVar === "4" &&
+    r.typographyReset.editorFontSize === "14px" &&
+    r.typographyReset.contentWhiteSpace === "break-spaces" &&
+    r.typographyReset.contentClass.includes("cm-lineWrapping") &&
+    r.typographyReset.tabSizeComputed === "4",
+  JSON.stringify(r.typographyReset),
+);
+check(
+  "状态恢复",
+  r.restore.mode === "source" &&
+    r.restore.sourceActive &&
+    !r.restore.liveActive &&
+    r.restore.cursor === 7 &&
+    r.restore.dirtyVisible &&
+    r.restore.fencesVisibleInSource &&
+    r.restore.outlineWidth === 333 &&
+    r.restore.layoutVisible &&
+    r.restore.layoutMode === "fixed" &&
+    r.restore.layoutAlign === "left" &&
+    r.restore.contentWidth === 777 &&
+    r.restore.contentLeft === 333 &&
+    r.restore.widthInput === "777",
+  JSON.stringify(r.restore),
+);
+check(
+  "大纲拖拽宽度持久化",
+  r.outlineResizePersist.width === 383 &&
+    r.outlineResizePersist.savedWidth === 383 &&
+    r.outlineResizePersist.savedCursor === 7 &&
+    r.outlineResizePersist.savedMode === "source",
+);
+check(
+  "布局变更持久化",
+  r.layoutChangePersist.mode === "fixed" &&
+    r.layoutChangePersist.align === "right" &&
+    r.layoutChangePersist.contentWidth === 640 &&
+    r.layoutChangePersist.gapLeft === 337 &&
+    r.layoutChangePersist.gapRight === 0,
+);
+deepEq("布局变更保存字段", r.layoutChangePersist.saved, {
+  editorWidthMode: "fixed",
+  editorWidth: 640,
+  editorAlign: "right",
+  outlineWidth: 383,
+  cursor: 7,
+  mode: "source",
+});
+
+// 撤销/重做与默认设置
+check(
+  "webview 撤销重做与远端编辑",
+  r.webviewHistory.afterTyping === "abcd第一行内容\n" &&
+    r.webviewHistory.editsAfterTyping === 4 &&
+    r.webviewHistory.afterRemote.doc === "abcd第一行内容\n远端" &&
+    r.webviewHistory.afterRemote.edits === 4 &&
+    r.webviewHistory.afterUndo1 === "ab第一行内容\n远端" &&
+    r.webviewHistory.undo1RemovedOnlyLocalGroup === false &&
+    r.webviewHistory.undo1EditText === "ab第一行内容\n远端" &&
+    r.webviewHistory.afterUndo2 === "第一行内容\n远端" &&
+    r.webviewHistory.afterUndoRedo === "ab第一行内容\n远端" &&
+    r.webviewHistory.preloadForwardedUndoKeys === 0 &&
+    r.webviewHistory.afterButtonUndo === "第一行内容\n远端" &&
+    r.webviewHistory.forwardedAfterButtonUndo === 0 &&
+    r.webviewHistory.afterInputUndo === "第一行内容\n远端" &&
+    r.webviewHistory.forwardedAfterInputUndo === 0 &&
+    r.webviewHistory.errors.length === 0,
+  JSON.stringify(r.webviewHistory),
+);
+check(
+  "宿主默认设置与块手柄开关",
+  r.hostDefaults.beforeHot.mode === "source" &&
+    r.hostDefaults.beforeHot.sourceActive &&
+    !r.hostDefaults.beforeHot.liveActive &&
+    r.hostDefaults.beforeHot.widthMode === "fixed" &&
+    r.hostDefaults.beforeHot.align === "left" &&
+    r.hostDefaults.beforeHot.contentWidth === 700 &&
+    r.hostDefaults.beforeHot.gapLeft === 0 &&
+    r.hostDefaults.beforeHot.gapRight === 372 &&
+    r.hostDefaults.beforeHot.fontFamilyVar === "'Mock Mono', monospace" &&
+    r.hostDefaults.beforeHot.tabSizeVar === "2" &&
+    r.hostDefaults.beforeHot.handleHidden &&
+    r.hostDefaults.handleWhenDisabled &&
+    r.hostDefaults.handleVisibleAfterEnable &&
+    r.hostDefaults.modeStaysSource &&
+    r.hostDefaults.errors.length === 0,
+  JSON.stringify(r.hostDefaults),
+);
+
+// 图片粘贴与拖拽
+check(
+  "图片粘贴请求与插入",
+  r.imagePaste.pastePrevented &&
+    r.imagePaste.pasteRequest.hasRequestId &&
+    r.imagePaste.pasteRequest.dataMatches &&
+    r.imagePaste.pasteRequest.mimeType === "image/png" &&
+    r.imagePaste.pasteRequest.fileName === "shot.png" &&
+    r.imagePaste.pasteInserted &&
+    r.imagePaste.pasteEditChanges === 1 &&
+    r.imagePaste.cursorAfterPaste === 33 &&
+    r.imagePaste.afterPasteDoc.includes("![](md-demo.svg)") &&
+    r.imagePaste.renderedAfterPaste.resolved.endsWith("/md-demo.svg") &&
+    r.imagePaste.renderedAfterPaste.naturalWidth === 640,
+  JSON.stringify(r.imagePaste),
+);
+check(
+  "图片粘贴失败回退",
+  r.imagePaste.afterError.docUnchanged &&
+    r.imagePaste.afterError.editCountUnchanged &&
+    r.imagePaste.afterError.toast === "图片保存失败：磁盘已满（模拟）" &&
+    !r.imagePaste.afterError.toastHidden,
+);
+check(
+  "图片拖拽与纯文本粘贴",
+  r.imagePaste.drop.dropPrevented &&
+    r.imagePaste.drop.newRequests === 1 &&
+    r.imagePaste.drop.fileName === "drop.webp" &&
+    r.imagePaste.drop.mimeType === "image/webp" &&
+    r.imagePaste.drop.inserted &&
+    r.imagePaste.drop.startsWithHeading &&
+    r.imagePaste.textPasteNoSave &&
+    r.imagePaste.errors.length === 0,
+  JSON.stringify(r.imagePaste.drop),
+);
+check(
+  "独立主题",
+  r.standaloneTheme.dark.colorScheme === "dark / dark" &&
+    r.standaloneTheme.dark.bodyBg === "rgb(40, 44, 52)" &&
+    r.standaloneTheme.dark.editorBg === "rgb(40, 44, 52)" &&
+    r.standaloneTheme.dark.outlineBg === "rgb(33, 37, 43)" &&
+    r.standaloneTheme.dark.accent === "#61afef" &&
+    r.standaloneTheme.light.colorScheme === "dark / light" &&
+    r.standaloneTheme.light.bodyBg === "rgb(250, 250, 250)" &&
+    r.standaloneTheme.light.editorBg === "rgb(250, 250, 250)" &&
+    r.standaloneTheme.light.outlineBg === "rgb(240, 240, 241)" &&
+    r.standaloneTheme.light.accent === "#4078f2",
+  JSON.stringify(r.standaloneTheme),
+);
+
+// 公式
+check(
+  "公式渲染与错误回退",
+  r.math.rendered.inlineKatex === 2 &&
+    r.math.rendered.blockKatex === 2 &&
+    r.math.rendered.inlineWidgets === 3 &&
+    r.math.rendered.blockWidgets === 2 &&
+    r.math.rendered.totalMath === 5 &&
+    r.math.rendered.lineKatexCount === 2 &&
+    r.math.rendered.lineKeepsCurrency &&
+    r.math.rendered.lineKeepsEscaped &&
+    r.math.rendered.lineKeepsInlineCode &&
+    r.math.rendered.fencedKeepsDollar &&
+    r.math.rendered.errors.length === 1 &&
+    r.math.rendered.errors[0].text === "$\\frac{1}{$" &&
+    r.math.rendered.errors[0].title.includes("公式渲染失败") &&
+    r.math.rendered.errors[0].inline === true,
+  JSON.stringify(r.math.rendered),
+);
+check(
+  "公式点击显隐与恢复",
+  r.math.afterInlineClick.inlineKatex === 1 &&
+    r.math.afterInlineClick.activeLine === 3 &&
+    r.math.afterInlineClick.lineShowsRaw &&
+    r.math.afterLeaveInline.inlineKatex === 2 &&
+    r.math.afterBlockClick.blockWidgets === 2 &&
+    r.math.afterBlockClick.blockKatex === 2 &&
+    r.math.afterBlockClick.activeLine === 6 &&
+    r.math.afterBlockClick.sourceVisible &&
+    r.math.afterBlockClick.activeRendered &&
+    r.math.afterBlockClick.sourceAboveWidget &&
+    r.math.afterLeaveBlock.blockWidgets === 2 &&
+    r.math.afterLeaveBlock.blockKatex === 2 &&
+    r.math.afterLeaveBlock.sourceVisible === false,
+  JSON.stringify(r.math.afterBlockClick),
+);
+for (const [name, value] of Object.entries(r.math.mathVariants)) {
+  if (name === "unclosed") {
+    check(
+      "公式边界 unclosed",
+      value.blocks === 0 && value.katex === 0 && value.errors === 0,
+      JSON.stringify(value),
+    );
+  } else {
+    check(
+      `公式边界 ${name}`,
+      value.blocks === 1 && value.katex === 1 && value.errors === 0,
+      JSON.stringify(value),
+    );
+  }
+}
+check(
+  "公式懒加载",
+  r.math.lazy.before.mathWidgets === 0 &&
+    r.math.lazy.before.katexResources.length === 0 &&
+    r.math.lazy.after.blockWidgets === 1 &&
+    r.math.lazy.after.blockKatex === 1 &&
+    r.math.lazy.after.katexResources.some((u) => u.includes("katex")) &&
+    r.math.lazy.errors.length === 0 &&
+    r.math.errors.length === 0,
+  JSON.stringify(r.math.lazy),
+);
+check(
+  "公式块边界显隐",
+  r.mathBoundary.initial.blockWidgets === 1 &&
+    r.mathBoundary.initial.blockKatex === 1 &&
+    !r.mathBoundary.initial.sourceVisible &&
+    r.mathBoundary.afterClick.blockWidgets === 1 &&
+    r.mathBoundary.afterClick.blockKatex === 1 &&
+    r.mathBoundary.afterClick.activeLine === 2 &&
+    r.mathBoundary.afterClick.lineText === "x = 1" &&
+    r.mathBoundary.afterClick.sourceVisible &&
+    r.mathBoundary.afterClick.activeRendered &&
+    r.mathBoundary.afterClick.sourceAboveWidget &&
+    r.mathBoundary.afterEndCursor.blockWidgets === 1 &&
+    r.mathBoundary.afterEndCursor.blockKatex === 1 &&
+    !r.mathBoundary.afterEndCursor.sourceVisible &&
+    r.mathBoundary.errors.length === 0,
+  JSON.stringify(r.mathBoundary),
+);
+check(
+  "长文档懒渲染",
+  r.longDocBlocks.docLen === 4628 &&
+    r.longDocBlocks.blockMath === 1 &&
+    r.longDocBlocks.blockMathText &&
+    !r.longDocBlocks.rawMathLineVisible &&
+    r.longDocBlocks.svgRendered === 1 &&
+    r.longDocBlocks.tableRendered === 1 &&
+    r.longDocBlocks.errors.length === 0,
+  JSON.stringify(r.longDocBlocks),
+);
+
+// 锚点
+const anchorTitles = [
+  "复制链接 #顶部标题",
+  "复制链接 #快速开始",
+  "复制链接 #重复标题",
+  "复制链接 #重复标题-1",
+  "复制链接 #c-与-ros2",
+];
+deepEq("锚点初始标题", r.anchors.initial.anchorTitles, anchorTitles);
+check(
+  "锚点中文跳转",
+  r.anchors.initial.anchorTextEmpty &&
+    r.anchors.clickChinese.line === 48 &&
+    r.anchors.clickChinese.lineText === "## 快速开始" &&
+    r.anchors.clickChinese.headingLine === 48 &&
+    r.anchors.clickChinese.scrolled &&
+    JSON.stringify(r.anchors.clickChinese.anchorTitles) === JSON.stringify(anchorTitles),
+  JSON.stringify(r.anchors.clickChinese),
+);
+check(
+  "锚点重复标题",
+  r.anchors.clickDuplicate.line === 56 &&
+    r.anchors.clickDuplicate.lineText === "## 重复标题" &&
+    r.anchors.clickDuplicate.dupLines.join(",") === "52,56" &&
+    r.anchors.clickEncoded.line === 48 &&
+    r.anchors.clickEncoded.lineText === "## 快速开始" &&
+    r.anchors.clickEncoded.scrolled,
+  JSON.stringify(r.anchors.clickDuplicate),
+);
+check(
+  "锚点点击区域",
+  r.anchors.linkHitArea.geometry.lineText === "单独链接" &&
+    r.anchors.linkHitArea.geometry.linkWidth > 0 &&
+    r.anchors.linkHitArea.blankClick.line === 5 &&
+    r.anchors.linkHitArea.blankClick.lineText === "[单独链接](#快速开始)" &&
+    !r.anchors.linkHitArea.blankClick.scrolled &&
+    r.anchors.linkHitArea.blankClick.empty &&
+    r.anchors.linkHitArea.dragSelection.line === 5 &&
+    !r.anchors.linkHitArea.dragSelection.empty &&
+    r.anchors.linkHitArea.dragSelection.selected === "[单独链接](" &&
+    r.anchors.linkHitArea.linkTextClick.line === 48 &&
+    r.anchors.linkHitArea.linkTextClick.headingLine === 48,
+  JSON.stringify(r.anchors.linkHitArea),
+);
+check(
+  "锚点编辑态与修饰键",
+  r.anchors.editingState.showsSource &&
+    r.anchors.plainClickActive.line === 3 &&
+    !r.anchors.plainClickActive.scrolled &&
+    r.anchors.ctrlClickActive.line === 48 &&
+    r.anchors.ctrlClickActive.scrolled,
+  JSON.stringify(r.anchors.plainClickActive),
+);
+check(
+  "失效锚点提示",
+  r.anchors.deadAnchor.line === 1 &&
+    r.anchors.deadAnchor.toast === "未找到锚点：#没有这个标题" &&
+    !r.anchors.deadAnchor.toastHidden,
+);
+check(
+  "标题锚点复制",
+  r.anchors.hoverHeading.opacity === "1" &&
+    r.anchors.hoverHeading.title === "复制链接 #顶部标题" &&
+    r.anchors.hoverHeading.textContent === "" &&
+    r.anchors.copyAnchor.copied.type === "copyText" &&
+    r.anchors.copyAnchor.copied.text === "#顶部标题" &&
+    r.anchors.copyAnchor.toast === "已复制锚点链接 #顶部标题" &&
+    !r.anchors.copyAnchor.toastHidden &&
+    r.anchors.errors.length === 0,
+  JSON.stringify(r.anchors.copyAnchor),
+);
+
+// 代码块
+check(
+  "代码块初始渲染",
+  r.codeBlocks.initial.badges.length === 5 &&
+    r.codeBlocks.initial.badges.map((b) => b.lang).join(",") === "js,unknownlang,,ts,python" &&
+    r.codeBlocks.initial.badges[1].unknown &&
+    r.codeBlocks.initial.badges[1].title.includes("未识别语言") &&
+    r.codeBlocks.initial.badges[2].title === "纯文本（点击选择语言）" &&
+    r.codeBlocks.initial.jsSpans === 5 &&
+    r.codeBlocks.initial.unknownSpans === 0 &&
+    r.codeBlocks.initial.noLangSpans === 0 &&
+    r.codeBlocks.initial.numbered.length === 2 &&
+    r.codeBlocks.initial.numbered[0].text === "const a = 1;" &&
+    r.codeBlocks.initial.numbered[0].ln === "1" &&
+    r.codeBlocks.initial.numbered[1].text === "const b = 2;" &&
+    r.codeBlocks.initial.numbered[1].ln === "2" &&
+    r.codeBlocks.initial.pseudoContent === '"1"' &&
+    r.codeBlocks.initial.pseudoPosition === "absolute" &&
+    r.codeBlocks.initial.headers === 5 &&
+    r.codeBlocks.initial.tails === 5 &&
+    !r.codeBlocks.initial.fencesVisible &&
+    r.codeBlocks.initial.headerHeight === 28 &&
+    r.codeBlocks.initial.toolsInsideHead &&
+    r.codeBlocks.initial.copyBtnRightGap === 14 &&
+    r.codeBlocks.initial.layering.selectionLayerZ === "-2" &&
+    r.codeBlocks.initial.layering.codeBeforeZ === "-3" &&
+    r.codeBlocks.initial.layering.codeBackground === "rgba(0, 0, 0, 0)",
+  JSON.stringify(r.codeBlocks.initial),
+);
+check(
+  "代码块语言菜单",
+  r.codeBlocks.menuOpen.visible &&
+    r.codeBlocks.menuOpen.itemCount === 24 &&
+    r.codeBlocks.menuOpen.firstItems.join(",") === "纯文本,TypeScript,JavaScript,TSX" &&
+    r.codeBlocks.menuOpen.current === "JavaScript" &&
+    r.codeBlocks.menuOpen.hasInput &&
+    !r.codeBlocks.menuOpen.lineNumberChecked &&
+    r.codeBlocks.menuOpen.insideViewport &&
+    r.codeBlocks.menuOpen.tailCount === 5 &&
+    !r.codeBlocks.menuOpen.fencesVisible,
+  JSON.stringify(r.codeBlocks.menuOpen),
+);
+check(
+  "代码块切换语言",
+  r.codeBlocks.switchLanguage.fenceLine === "```python" &&
+    r.codeBlocks.switchLanguage.contentAfter === "const x = 1;" &&
+    r.codeBlocks.switchLanguage.badgeAfter.text === "python" &&
+    r.codeBlocks.switchLanguage.badgeAfter.lang === "python" &&
+    r.codeBlocks.switchLanguage.badgeAfter.title === "Python（点击切换语言）" &&
+    r.codeBlocks.switchLanguage.menuClosed &&
+    r.codeBlocks.switchLanguage.tsFenceUntouched === "```ts linenos" &&
+    r.codeBlocks.switchLanguage.pythonSpans === 5,
+  JSON.stringify(r.codeBlocks.switchLanguage),
+);
+check(
+  "代码块自由输入语言",
+  r.codeBlocks.freeInput.fenceLine === "```rust" &&
+    r.codeBlocks.freeInput.contentAfter === "plain <tag> text" &&
+    r.codeBlocks.freeInput.badgeAfter.text === "rust" &&
+    r.codeBlocks.freeInput.badgeAfter.title === "Rust（点击切换语言）" &&
+    r.codeBlocks.freeInput.rustSpans === 5,
+  JSON.stringify(r.codeBlocks.freeInput),
+);
+check(
+  "代码块非法语言提示",
+  r.codeBlocks.invalidInput.menuStillOpen &&
+    r.codeBlocks.invalidInput.error === "语言名不能包含空格或反引号" &&
+    !r.codeBlocks.invalidInput.errorHidden &&
+    r.codeBlocks.invalidInput.docLine === "```",
+  JSON.stringify(r.codeBlocks.invalidInput),
+);
+check(
+  "代码块键盘选择与清空",
+  r.codeBlocks.keyboardPick.focused === "TypeScript" &&
+    r.codeBlocks.keyboardPick.fence === "```ts" &&
+    r.codeBlocks.keyboardPick.badgeAfter.lang === "ts" &&
+    r.codeBlocks.clearLanguage.fenceLine === "``` nolinenos" &&
+    r.codeBlocks.clearLanguage.contentAfter === "print(1)" &&
+    r.codeBlocks.clearLanguage.badgeAfter.text === "纯文本" &&
+    r.codeBlocks.clearLanguage.badgeAfter.lang === "" &&
+    r.codeBlocks.clearLanguage.badgeAfter.title === "纯文本（点击选择语言）" &&
+    r.codeBlocks.clearLanguage.pythonBadgeGone,
+  JSON.stringify(r.codeBlocks.clearLanguage),
+);
+check(
+  "代码块行号开关",
+  r.codeBlocks.toggleOff.checkedBefore &&
+    r.codeBlocks.toggleOff.fence === "```ts nolinenos" &&
+    r.codeBlocks.toggleOff.numbered.length === 0 &&
+    r.codeBlocks.toggleOff.badgeStillTs &&
+    r.codeBlocks.toggleOn.fence === "```ts linenos" &&
+    r.codeBlocks.toggleOn.numbered.length === 2 &&
+    r.codeBlocks.toggleOn.numbered[0].ln === "1" &&
+    r.codeBlocks.toggleOn.numbered[1].ln === "2",
+  JSON.stringify(r.codeBlocks.toggleOn),
+);
+check(
+  "代码块全局行号",
+  r.codeBlocks.globalOn.numbered.length === 6 &&
+    r.codeBlocks.globalOn.numbered.map((n) => n.ln).join(",") === "1,2,1,1,1,2" &&
+    r.codeBlocks.globalOn.jsLines.length === 2 &&
+    r.codeBlocks.globalOn.jsLines[0].cls === "cm-line cm-md-codeblock cm-md-code-line" &&
+    r.codeBlocks.globalOn.jsLines[1].cls ===
+      "cm-line cm-md-codeblock cm-md-code-line cm-md-code-last" &&
+    r.codeBlocks.globalOff.numbered.length === 2,
+  JSON.stringify(r.codeBlocks.globalOn),
+);
+check(
+  "代码块编辑态与恢复",
+  r.codeBlocks.editingState.cursorLine === 5 &&
+    !r.codeBlocks.editingState.fenceVisible &&
+    r.codeBlocks.editingState.numberedCount === 2 &&
+    r.codeBlocks.editingState.badgeCount === 5 &&
+    r.codeBlocks.editingState.headCount === 5 &&
+    r.codeBlocks.editingState.toolsInHead &&
+    !r.codeBlocks.restored.fencesVisible &&
+    r.codeBlocks.restored.tails === 5 &&
+    r.codeBlocks.restored.badgeCount === 5 &&
+    r.codeBlocks.restored.hasPythonBadge,
+  JSON.stringify(r.codeBlocks.editingState),
+);
+check(
+  "代码块选择与边界保护",
+  r.codeBlocks.ctrlAInBlock.from === 17 &&
+    r.codeBlocks.ctrlAInBlock.to === 45 &&
+    r.codeBlocks.ctrlAInBlock.text === "const x = 1;\nconsole.log(x);" &&
+    r.codeBlocks.ctrlAInBlock.docLen === 186 &&
+    !r.codeBlocks.ctrlAInBlock.fencesVisible &&
+    r.codeBlocks.ctrlAAgain.from === 0 &&
+    r.codeBlocks.ctrlAAgain.to === 186 &&
+    r.codeBlocks.ctrlAOutside.from === 0 &&
+    r.codeBlocks.ctrlAOutside.to === 186 &&
+    r.codeBlocks.headerClick.line === 4 &&
+    r.codeBlocks.headerClick.lineText === "const x = 1;" &&
+    !r.codeBlocks.headerClick.fencesVisible &&
+    r.codeBlocks.arrowUp.line === 2 &&
+    r.codeBlocks.arrowUp.lineText === "" &&
+    r.codeBlocks.arrowDown.line === 7 &&
+    r.codeBlocks.arrowDown.lineText === "" &&
+    r.codeBlocks.boundaryGuards.docUnchanged &&
+    r.codeBlocks.boundaryGuards.deleteKeptFence &&
+    r.codeBlocks.boundaryGuards.backspaceKeptBlockStart &&
+    r.codeBlocks.errors.length === 0,
+  JSON.stringify(r.codeBlocks.boundaryGuards),
+);
+
+// 引用 SVG 与内联 SVG
+check(
+  "引用 SVG 点击显隐",
+  r.refSvg.refMdImage.line === 3 &&
+    r.refSvg.refMdImage.sourceVisible &&
+    r.refSvg.refMdImage.belowCount === 1 &&
+    r.refSvg.refMdImage.imageCount === 2 &&
+    r.refSvg.refMdImage.imageRendered &&
+    r.refSvg.refMdImage.codeAboveImage &&
+    r.refSvg.refMdImage.docUnchanged &&
+    r.refSvg.refHtmlImage.line === 5 &&
+    r.refSvg.refHtmlImage.sourceVisible &&
+    r.refSvg.refHtmlImage.belowCount === 1 &&
+    r.refSvg.refHtmlImage.imageCount === 2 &&
+    r.refSvg.refHtmlImage.imageRendered &&
+    r.refSvg.refHtmlImage.codeAboveImage &&
+    r.refSvg.refHtmlImage.docUnchanged &&
+    r.refSvg.refSvgRestored.imageCount === 2 &&
+    r.refSvg.refSvgRestored.belowCount === 0,
+  JSON.stringify(r.refSvg),
+);
+check(
+  "内联 SVG 初始渲染",
+  r.inlineSvg.initial.renderedCount === 3 &&
+    r.inlineSvg.initial.totalBlocks === 6 &&
+    r.inlineSvg.initial.renderInfo.length === 3 &&
+    r.inlineSvg.initial.renderInfo.every((i) => i.hasShadow && i.svgTag === "svg") &&
+    r.inlineSvg.initial.renderInfo[0].gradId === "md-svg-1-g" &&
+    r.inlineSvg.initial.renderInfo[0].clipId === "md-svg-1-clip" &&
+    r.inlineSvg.initial.renderInfo[0].rectFill === "url(#md-svg-1-g)" &&
+    r.inlineSvg.initial.renderInfo[0].clipAttr === "url(#md-svg-1-clip)" &&
+    r.inlineSvg.initial.renderInfo[0].boxStroke === "rgb(0, 255, 0)" &&
+    r.inlineSvg.initial.renderInfo[0].textFill === "rgb(56, 58, 66)" &&
+    r.inlineSvg.initial.renderInfo[0].svgAccent === "#123456" &&
+    r.inlineSvg.initial.renderInfo[0].styleCount === 2 &&
+    r.inlineSvg.initial.renderInfo[1].gradId === "md-svg-2-g" &&
+    r.inlineSvg.initial.renderInfo[2].styleCount === 1 &&
+    r.inlineSvg.initial.inlineInfo.exists &&
+    r.inlineSvg.initial.inlineInfo.rendered &&
+    r.inlineSvg.initial.inlineInfo.lineText === "行内  结束" &&
+    r.inlineSvg.initial.imgs.length === 2 &&
+    r.inlineSvg.initial.imgs.every((i) => i.naturalWidth === 640) &&
+    r.inlineSvg.initial.xss === null &&
+    r.inlineSvg.initial.contentDisplay === "block" &&
+    r.inlineSvg.initial.rawSvgLines === 0,
+  JSON.stringify(r.inlineSvg.initial),
+);
+check(
+  "内联 SVG 安全回退",
+  r.inlineSvg.blocked.errorCount === 3 &&
+    r.inlineSvg.blocked.errorTexts.length === 3 &&
+    r.inlineSvg.blocked.errorTexts[0].error.includes("事件属性 onload、<script>") &&
+    r.inlineSvg.blocked.errorTexts[1].error.includes("外部引用 href") &&
+    r.inlineSvg.blocked.errorTexts[2].error.includes("SVG 语法解析失败") &&
+    r.inlineSvg.blocked.errorTexts.every((e) => !e.hasShadow) &&
+    r.inlineSvg.blocked.xss === null,
+  JSON.stringify(r.inlineSvg.blocked),
+);
+check(
+  "内联 SVG 点击与重渲染",
+  r.inlineSvg.afterClick.line === 7 &&
+    r.inlineSvg.afterClick.lineText.startsWith("<svg xmlns") &&
+    r.inlineSvg.afterClick.renderedCount === 4 &&
+    r.inlineSvg.afterClick.sourceVisible &&
+    r.inlineSvg.afterClick.activeRendered &&
+    r.inlineSvg.afterClick.codeAboveSvg &&
+    r.inlineSvg.afterClick.docUnchanged === 1535 &&
+    r.inlineSvg.restored.renderedCount === 4 &&
+    r.inlineSvg.restored.errorCount === 3 &&
+    r.inlineSvg.edited.docHasCyan &&
+    r.inlineSvg.afterEdit.stopColor === "#00ffff" &&
+    r.inlineSvg.afterEdit.renderedCount === 4 &&
+    r.inlineSvg.errors.length === 0,
+  JSON.stringify(r.inlineSvg.afterClick),
+);
+
+// Mermaid
+check(
+  "Mermaid 初始渲染",
+  r.mermaid.initial.blockCount === 5 &&
+    r.mermaid.initial.infos.length === 5 &&
+    r.mermaid.initial.infos.map((i) => i.state).join(",") ===
+      "rendered,rendered,rendered,rendered,error" &&
+    r.mermaid.initial.infos
+      .slice(0, 4)
+      .every((i) => i.hasShadow && i.hasSvg && !i.foreignObject && !i.script) &&
+    r.mermaid.initial.infos[0].shadowText.includes("开始节点") &&
+    r.mermaid.initial.infos[2].shadowText.includes("输入源码") &&
+    r.mermaid.initial.error.failedClass &&
+    r.mermaid.initial.error.message.includes("Expected a node id") &&
+    r.mermaid.initial.error.rawCode === "flowchart LR\n  A --> --> B" &&
+    r.mermaid.initial.error.headHeight === 28 &&
+    r.mermaid.initial.docUnchanged &&
+    r.mermaid.initial.scrollerW === r.mermaid.initial.contentW,
+  JSON.stringify(r.mermaid.initial),
+);
+check(
+  "Mermaid 主题切换",
+  r.mermaid.theme.dark.mode === "dark" &&
+    r.mermaid.theme.light.mode === "light" &&
+    r.mermaid.theme.dark.fills.join("|") !== r.mermaid.theme.light.fills.join("|") &&
+    r.mermaid.theme.changed &&
+    r.mermaid.theme.rerendered &&
+    r.mermaid.theme.cacheClearedRerender,
+  JSON.stringify({ changed: r.mermaid.theme.changed, rerendered: r.mermaid.theme.rerendered }),
+);
+check(
+  "Mermaid 点击与恢复",
+  r.mermaid.afterClick.lineText === "flowchart LR" &&
+    r.mermaid.afterClick.cursorInCode === 4 &&
+    r.mermaid.afterClick.blockCount === 5 &&
+    r.mermaid.afterClick.renderedCount === 4 &&
+    r.mermaid.afterClick.errorCount === 1 &&
+    r.mermaid.afterClick.belowCount === 1 &&
+    r.mermaid.afterClick.belowHasSvg &&
+    r.mermaid.afterClick.widgetBelowSource &&
+    r.mermaid.afterClick.codeHeads === 1 &&
+    r.mermaid.afterClick.headHeight === 28 &&
+    r.mermaid.afterClick.badge === "mermaid" &&
+    r.mermaid.afterClick.badgeTitle === "Mermaid 图表（点击切换语言）" &&
+    r.mermaid.afterClick.sourceVisible &&
+    r.mermaid.afterClick.docUnchanged &&
+    r.mermaid.restored.blockCount === 5 &&
+    r.mermaid.restored.renderedCount === 4 &&
+    r.mermaid.restored.errorCount === 1 &&
+    r.mermaid.restored.belowCount === 0 &&
+    r.mermaid.restored.docUnchanged,
+  JSON.stringify(r.mermaid.afterClick),
+);
+check(
+  "Mermaid 编辑重渲染与错误块",
+  r.mermaid.afterEdit.shadowTextHasNew &&
+    r.mermaid.afterEdit.hasSvg &&
+    r.mermaid.afterEdit.blockCount === 5 &&
+    r.mermaid.afterEdit.docHasNew &&
+    r.mermaid.errorClick.lineText === "flowchart LR" &&
+    r.mermaid.errorClick.codeHeads === 1 &&
+    r.mermaid.errorClick.badge === "mermaid" &&
+    r.mermaid.errorClick.rawErrorVisible &&
+    r.mermaid.errorClick.errorBlocks === 1 &&
+    r.mermaid.errorClick.errorBelow === 1 &&
+    r.mermaid.errorClick.docUnchanged &&
+    r.mermaid.errorRestored.blockCount === 5 &&
+    r.mermaid.errorRestored.errorBlocks === 1 &&
+    r.mermaid.errorRestored.renderedCount === 4 &&
+    r.mermaid.errorRestored.belowCount === 0 &&
+    r.mermaid.errors.length === 0,
+  JSON.stringify(r.mermaid.afterEdit),
+);
+check(
+  "Mermaid 懒加载",
+  r.mermaidLazy.before.blocks === 0 &&
+    r.mermaidLazy.before.stats.renders === 0 &&
+    r.mermaidLazy.before.stats.cacheHits === 0 &&
+    r.mermaidLazy.before.resources.length === 0 &&
+    r.mermaidLazy.after.blocks.join(",") === "rendered" &&
+    r.mermaidLazy.after.stats.renders === 1 &&
+    r.mermaidLazy.after.stats.cacheHits === 0 &&
+    r.mermaidLazy.after.resources.some((u) => u.includes("mermaid.js")) &&
+    r.mermaidLazy.after.resources.some((u) => u.includes("dompurify.js")) &&
+    r.mermaidLazy.after.rendered &&
+    r.mermaidLazy.errors.length === 0,
+  JSON.stringify(r.mermaidLazy),
+);
+
+// 预览窗口
+check(
+  "预览窗口触发按钮",
+  r.previewWindow.base.svgOuter === 2 &&
+    r.previewWindow.base.svgButtons === 1 &&
+    r.previewWindow.base.svgErrorButtons === 0 &&
+    r.previewWindow.base.svgErrorOuterBtn.join(",") === "0" &&
+    r.previewWindow.base.imageButtons === 1 &&
+    r.previewWindow.base.mermaidButtons.length === 2 &&
+    r.previewWindow.base.mermaidButtons[0].state === "rendered" &&
+    r.previewWindow.base.mermaidButtons[0].hasBtn &&
+    r.previewWindow.base.mermaidButtons[0].display === "flex" &&
+    r.previewWindow.base.mermaidButtons[1].state === "error" &&
+    r.previewWindow.base.mermaidButtons[1].hasBtn &&
+    r.previewWindow.base.mermaidButtons[1].display === "none" &&
+    r.previewWindow.base.cursor === 9 &&
+    r.previewWindow.base.docUnchanged,
+  JSON.stringify(r.previewWindow.base),
+);
+check(
+  "SVG 预览窗口",
+  allTrue(r.previewWindow.svg.checks) &&
+    r.previewWindow.svg.svgBtnOpacity === "1" &&
+    r.previewWindow.svg.open.kind === "svg" &&
+    r.previewWindow.svg.open.title === "SVG 预览" &&
+    r.previewWindow.svg.open.hasShadowSvg &&
+    r.previewWindow.svg.afterOpen.cursor === 9 &&
+    r.previewWindow.svg.afterOpen.codeHeads === 0 &&
+    r.previewWindow.svg.afterClose.closed &&
+    r.previewWindow.svg.afterClose.bodyOverflow === "",
+  JSON.stringify(r.previewWindow.svg.checks),
+);
+check(
+  "Mermaid 预览窗口",
+  allTrue(r.previewWindow.mermaid.checks) &&
+    r.previewWindow.mermaid.mermaidBtnOpacity === "1" &&
+    r.previewWindow.mermaid.open.kind === "mermaid" &&
+    r.previewWindow.mermaid.open.title === "Mermaid 预览" &&
+    r.previewWindow.mermaid.open.subtitle === "flowchart LR" &&
+    r.previewWindow.mermaid.afterOpen.cursor === 9 &&
+    r.previewWindow.mermaid.afterOpen.states.join(",") === "rendered,error" &&
+    r.previewWindow.mermaid.afterClose,
+  JSON.stringify(r.previewWindow.mermaid.checks),
+);
+check(
+  "图片预览窗口",
+  allTrue(r.previewWindow.image.checks) &&
+    r.previewWindow.image.imageBtnOpacity === "1" &&
+    r.previewWindow.image.open.kind === "image" &&
+    r.previewWindow.image.open.title === "SVG 图片预览" &&
+    r.previewWindow.image.open.subtitle === "SVG 引用" &&
+    r.previewWindow.image.open.hasShadowImg &&
+    r.previewWindow.image.open.imgNaturalW === 640 &&
+    r.previewWindow.image.open.imgSrc.endsWith("/md-demo.svg") &&
+    r.previewWindow.image.afterClose &&
+    r.previewWindow.errors.length === 0,
+  JSON.stringify(r.previewWindow.image.checks),
+);
+
+// webview 表格
+check(
+  "webview 表格初始渲染",
+  r.webviewTable.initial.tables === 1 &&
+    r.webviewTable.initial.katex === 3 &&
+    r.webviewTable.initial.mathErrors === 0 &&
+    r.webviewTable.initial.strong === 1 &&
+    r.webviewTable.initial.em === 1 &&
+    r.webviewTable.initial.code === 1 &&
+    r.webviewTable.initial.del === 1 &&
+    r.webviewTable.initial.links.join(",") === "https://example.com" &&
+    r.webviewTable.initial.aligns.join(",") === "left,center,right" &&
+    r.webviewTable.initial.editCount === 0,
+  JSON.stringify(r.webviewTable.initial),
+);
+check(
+  "webview 表格编辑与握柄",
+  r.webviewTable.editing.tables === 1 &&
+    r.webviewTable.editing.editors === 1 &&
+    r.webviewTable.editing.editorText === "`code`" &&
+    r.webviewTable.editing.otherKatex === 3 &&
+    r.webviewTable.editing.tools === 1 &&
+    r.webviewTable.committed.tables === 1 &&
+    r.webviewTable.committed.editors === 0 &&
+    r.webviewTable.committed.hasText &&
+    r.webviewTable.committed.editCount === 1 &&
+    r.webviewTable.colEditChanges === 1 &&
+    r.webviewTable.remote.docMatches &&
+    r.webviewTable.remote.editCount === 2 &&
+    r.webviewTable.remote.cursor === 82 &&
+    r.webviewTable.afterUndo.header === "| 名称 | 值 | 备注 |" &&
+    r.webviewTable.afterUndo.docUnchangedFromRemote === false &&
+    r.webviewTable.handleMenu.kind === "col" &&
+    r.webviewTable.handleMenu.items.join(",") ===
+      "在左边插入一列,在右边插入一列,删除列,居左,居中,居右" &&
+    r.webviewTable.afterHandleCol.header === "|    | 名称 | 值 | 备注 |" &&
+    r.webviewTable.afterHandleCol.edits === 4 &&
+    allTrue(r.webviewTable.checks) &&
+    r.webviewTable.errors.length === 0,
+  JSON.stringify(r.webviewTable.checks),
+);
+
+finish();

@@ -6,12 +6,12 @@
  * 只消费这里导出的内联渲染函数，不参与任何写回。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { EditorView } from "@codemirror/view";
 import type { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { isSafeExternalUrl } from "./protocol";
 import type { EditorHost } from "./host";
 import { findInlineMathInLine, renderMathInto } from "./math";
+import { isSafeExternalUrl } from "./protocol";
 
 export type Align = "left" | "center" | "right";
 
@@ -43,8 +43,8 @@ function appendInline(parent: Node, text: string, depth: number, host: EditorHos
 function appendMarkup(parent: Node, text: string, depth: number, host: EditorHost): void {
   const re = new RegExp(INLINE_TOKEN.source, "g");
   let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
+  let m = re.exec(text);
+  while (m) {
     if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
     const token = m[0];
     if (token.startsWith("`")) {
@@ -95,6 +95,7 @@ function appendMarkup(parent: Node, text: string, depth: number, host: EditorHos
       }
     }
     last = m.index + token.length;
+    m = re.exec(text);
   }
   if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
 }
@@ -197,7 +198,10 @@ function parseTableModel(state: EditorState, node: SyntaxNode): TableModel | nul
       const rawLine = state.sliceDoc(child.from, child.to).replace(/\r?\n$/, "");
       // 按未转义管道符切分：兼容省略首尾 `|` 的表格与全空单元格；
       // Lezer 的 TableRow 也可能覆盖紧跟表格、没有空行分隔的普通文本行，这里保留其文本为单单元格。
-      rows.push({ line: state.doc.lineAt(child.from).number, cells: splitTableRow(rawLine, child.from) });
+      rows.push({
+        line: state.doc.lineAt(child.from).number,
+        cells: splitTableRow(rawLine, child.from),
+      });
     } else if (child.name === "TableDelimiter" && !delimiterLine) {
       delimiterLine = state.doc.lineAt(child.from).number;
       const raw = state.sliceDoc(child.from, child.to).replace(/\r?\n$/, "");
@@ -250,13 +254,19 @@ function locateCell(model: TableModel, state: EditorState, pos: number) {
   let best = Infinity;
   model.rows.forEach((r, ri) => {
     const d = Math.abs(r.line - line.number);
-    if (d < best) { best = d; row = ri; }
+    if (d < best) {
+      best = d;
+      row = ri;
+    }
   });
   let col = 0;
   best = Infinity;
   model.rows[row].cells.forEach((c, ci) => {
     const d = Math.min(Math.abs(c.from - pos), Math.abs(c.to - pos));
-    if (d < best) { best = d; col = ci; }
+    if (d < best) {
+      best = d;
+      col = ci;
+    }
   });
   return { row, col };
 }
@@ -323,14 +333,18 @@ export function commitActiveTableCell(view: EditorView): CellCoord | null {
   td.replaceChildren();
   renderTableInline(td, found?.cell.text ?? text);
   mountTableHandles(td, view, tableEl, row, col);
-  if (!found) return (lastCell = { from, row, col });
+  if (!found) {
+    lastCell = { from, row, col };
+    return lastCell;
+  }
   // 只替换 trim 后的内容区间，保留单元格原有的对齐空格
   const insert = escapeCellText(text);
   view.dispatch({
     changes: { from: found.cell.from, to: found.cell.to, insert },
     scrollIntoView: false,
   });
-  return (lastCell = { from, row, col });
+  lastCell = { from, row, col };
+  return lastCell;
 }
 
 /** 取消编辑，恢复渲染态（不写回） */
@@ -388,7 +402,12 @@ export function editTableCell(
   editor.addEventListener("keydown", onKeyDown);
   editor.addEventListener("blur", onBlur);
   activeCellEdit = {
-    from, row, col, td, tableEl, editor,
+    from,
+    row,
+    col,
+    td,
+    tableEl,
+    editor,
     cleanup() {
       editor.removeEventListener("keydown", onKeyDown);
       editor.removeEventListener("blur", onBlur);
@@ -415,9 +434,16 @@ function navigateEditableCell(view: EditorView, dir: 1 | -1): boolean {
   const tableEl = view.dom.querySelector<HTMLElement>(".cm-md-table");
   if (!tableEl) return false;
   const flat: CellCoord[] = [];
-  model.rows.forEach((r, ri) => r.cells.forEach((_, ci) => flat.push({ from: coord.from, row: ri, col: ci })));
+  model.rows.forEach((r, ri) => {
+    r.cells.forEach((_, ci) => {
+      flat.push({ from: coord.from, row: ri, col: ci });
+    });
+  });
   if (!flat.length) return false;
-  const idx = Math.max(0, flat.findIndex((c) => c.row === coord.row && c.col === coord.col));
+  const idx = Math.max(
+    0,
+    flat.findIndex((c) => c.row === coord.row && c.col === coord.col),
+  );
   const next = flat[(idx + dir + flat.length) % flat.length];
   const td = tableEl.querySelector<HTMLElement>(
     `td[data-row="${next.row}"][data-col="${next.col}"], th[data-row="${next.row}"][data-col="${next.col}"]`,
@@ -444,7 +470,8 @@ export const tableClickHandler = EditorView.domEventHandlers({
       target.closest(".cm-md-table-handle") ||
       target.closest("a") ||
       target.closest(".cm-md-table-cell-editor")
-    ) return true;
+    )
+      return true;
 
     let pos: number | null = null;
     try {
@@ -491,7 +518,10 @@ export function tableNavigateCell(view: EditorView, dir: 1 | -1): boolean {
     let k = 0;
     outer: for (const row of model.rows) {
       for (const cell of row.cells) {
-        if (k++ === next) { anchor = cell.from; break outer; }
+        if (k++ === next) {
+          anchor = cell.from;
+          break outer;
+        }
       }
     }
   }
@@ -509,10 +539,15 @@ export function configureTableCommands(host: EditorHost): void {
 }
 
 export type TableAction =
-  | "row-above" | "row-below"
-  | "col-left" | "col-right"
-  | "row-delete" | "col-delete"
-  | "align-left" | "align-center" | "align-right";
+  | "row-above"
+  | "row-below"
+  | "col-left"
+  | "col-right"
+  | "row-delete"
+  | "col-delete"
+  | "align-left"
+  | "align-center"
+  | "align-right";
 
 function alignToken(a: Align): string {
   return a === "center" ? ":---:" : a === "right" ? "---:" : "---";
@@ -693,10 +728,18 @@ export function runTableAction(
   }
 
   // 对齐：循环切换或按指定值写入分隔行，单元格内容不变
-  const nextAlign: Align = action === "align-left" ? "left"
-    : action === "align-center" ? "center"
-    : action === "align-right" ? "right"
-    : aligns[col] === "left" ? "center" : aligns[col] === "center" ? "right" : "left";
+  const nextAlign: Align =
+    action === "align-left"
+      ? "left"
+      : action === "align-center"
+        ? "center"
+        : action === "align-right"
+          ? "right"
+          : aligns[col] === "left"
+            ? "center"
+            : aligns[col] === "center"
+              ? "right"
+              : "left";
   aligns[col] = nextAlign;
   const line = state.doc.line(model.delimiterLine);
   view.dispatch({
@@ -723,7 +766,14 @@ function createGrip(): HTMLElement {
   svg.setAttribute("height", "10");
   svg.setAttribute("fill", "currentColor");
   svg.setAttribute("aria-hidden", "true");
-  for (const [cx, cy] of [[3, 2], [7, 2], [3, 5], [7, 5], [3, 8], [7, 8]]) {
+  for (const [cx, cy] of [
+    [3, 2],
+    [7, 2],
+    [3, 5],
+    [7, 5],
+    [3, 8],
+    [7, 8],
+  ]) {
     const dot = document.createElementNS(SVG_NS, "circle");
     dot.setAttribute("cx", String(cx));
     dot.setAttribute("cy", String(cy));
@@ -865,7 +915,10 @@ const GENERIC_MENU: MenuEntry[] = [
   { action: "align-right", label: "列对齐：右对齐" },
 ];
 
-function menuEntriesFor(target: TableMenuTarget | undefined, activeAlign: Align | null): MenuEntry[] {
+function menuEntriesFor(
+  target: TableMenuTarget | undefined,
+  activeAlign: Align | null,
+): MenuEntry[] {
   if (!target) return GENERIC_MENU;
   if (target.kind === "col") {
     return [
@@ -874,8 +927,18 @@ function menuEntriesFor(target: TableMenuTarget | undefined, activeAlign: Align 
       { action: "col-delete", label: "删除列", icon: "trash" },
       { divider: true },
       { action: "align-left", label: "居左", icon: "align-left", active: activeAlign === "left" },
-      { action: "align-center", label: "居中", icon: "align-center", active: activeAlign === "center" },
-      { action: "align-right", label: "居右", icon: "align-right", active: activeAlign === "right" },
+      {
+        action: "align-center",
+        label: "居中",
+        icon: "align-center",
+        active: activeAlign === "center",
+      },
+      {
+        action: "align-right",
+        label: "居右",
+        icon: "align-right",
+        active: activeAlign === "right",
+      },
     ];
   }
   return [
@@ -890,7 +953,11 @@ function menuEntriesFor(target: TableMenuTarget | undefined, activeAlign: Align 
  * - 传入 target 时为行/列专属菜单（由握柄打开，对齐项高亮当前列对齐）
  * - 未传 target 时保留通用的整表菜单（顶栏按钮与表格「⋯」共用，按最近单元格/光标定位）
  */
-export function openTableMenu(view: EditorView, anchorEl: HTMLElement, target?: TableMenuTarget): void {
+export function openTableMenu(
+  view: EditorView,
+  anchorEl: HTMLElement,
+  target?: TableMenuTarget,
+): void {
   // 先取锚点位置：提交单元格编辑可能重建 widget DOM，导致锚点元素脱离文档
   const anchor = anchorEl.querySelector<HTMLElement>(".cm-md-table-grip") ?? anchorEl;
   const rect = anchor.getBoundingClientRect();
@@ -935,8 +1002,8 @@ export function openTableMenu(view: EditorView, anchorEl: HTMLElement, target?: 
   const size = el.getBoundingClientRect();
   const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - size.width - 8));
   const below = rect.bottom + 6;
-  const top = below + size.height <= window.innerHeight - 8
-    ? below : Math.max(8, rect.top - size.height - 6);
+  const top =
+    below + size.height <= window.innerHeight - 8 ? below : Math.max(8, rect.top - size.height - 6);
   el.style.left = `${Math.round(left)}px`;
   el.style.top = `${Math.round(top)}px`;
 
@@ -955,11 +1022,15 @@ export function openTableMenu(view: EditorView, anchorEl: HTMLElement, target?: 
       t.closest(".cm-md-table-tools-btn") ||
       t.closest(".cm-md-table-handle") ||
       t.closest("#btn-table-menu")
-    ) return;
+    )
+      return;
     closeTableMenu();
   };
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") { closeTableMenu(); view.focus(); }
+    if (e.key === "Escape") {
+      closeTableMenu();
+      view.focus();
+    }
   };
   const onScroll = () => closeTableMenu();
   document.addEventListener("pointerdown", onPointer, true);

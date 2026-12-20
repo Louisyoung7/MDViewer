@@ -36,9 +36,10 @@ export const editorTheme = EditorView.theme(
     },
     ".cm-line": { padding: "0" },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
-    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection": {
-      backgroundColor: "var(--selection-bg)",
-    },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection":
+      {
+        backgroundColor: "var(--selection-bg)",
+      },
     ".cm-gutters": {
       backgroundColor: "var(--bg)",
       color: "var(--fg-dim)",
@@ -654,9 +655,10 @@ export const editorTheme = EditorView.theme(
       background: "var(--hover-bg)",
       color: "var(--fg-strong)",
     },
-    ".cm-md-table th:hover > .cm-md-table-handle, .cm-md-table tr:hover .cm-md-table-row-handle, .cm-md-table-handle:hover, .cm-md-table-handle:focus-visible": {
-      opacity: "1",
-    },
+    ".cm-md-table th:hover > .cm-md-table-handle, .cm-md-table tr:hover .cm-md-table-row-handle, .cm-md-table-handle:hover, .cm-md-table-handle:focus-visible":
+      {
+        opacity: "1",
+      },
     ".cm-md-table-menu": {
       position: "fixed",
       zIndex: "40",

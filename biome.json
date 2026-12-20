@@ -1,0 +1,56 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "src/**/*.ts",
+      "src/**/*.css",
+      "extension/src/**/*.ts",
+      "scripts/**/*.mjs",
+      "tests/**/*.ts",
+      "*.ts",
+      "package.json",
+      "extension/package.json",
+      "tsconfig.json",
+      "extension/tsconfig.json",
+      "!**/node_modules",
+      "!**/dist",
+      "!extension/media",
+      "!scripts/*.png"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "all"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "complexity": {
+        "noImportantStyles": "off",
+        "useIndexOf": "off",
+        "useOptionalChain": "off"
+      },
+      "performance": {
+        "useDomNodeTextContent": "off"
+      },
+      "style": {
+        "noDescendingSpecificity": "off",
+        "noNonNullAssertion": "off",
+        "useTemplate": "off"
+      },
+      "suspicious": {
+        "noFocusedTests": "off"
+      }
+    }
+  }
+}

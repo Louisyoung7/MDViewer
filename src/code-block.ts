@@ -9,10 +9,11 @@
  * - 行号：全局默认由宿主配置 mdviewer.codeLineNumbers 下发（StateField 热更新），
  *   单个代码块用围栏 meta 的 `linenos` / `nolinenos` 覆盖。
  */
-import { StateEffect, StateField, type EditorState } from "@codemirror/state";
-import { EditorView, WidgetType } from "@codemirror/view";
-import { LanguageDescription, syntaxTree, type Language } from "@codemirror/language";
+
+import { type Language, type LanguageDescription, syntaxTree } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
+import { type EditorState, StateEffect, StateField } from "@codemirror/state";
+import { type EditorView, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { copyTextToClipboard, type EditorHost } from "./host";
 
@@ -117,9 +118,7 @@ export function isKnownLanguage(lang: string): boolean {
  * 给 markdown({ codeLanguages }) 用的解析器：
  * 未知语言 / 纯文本返回 null → 代码块按纯文本处理，不高亮也不抛错。
  */
-export function resolveCodeLanguage(
-  info: string,
-): Language | LanguageDescription | null {
+export function resolveCodeLanguage(info: string): Language | LanguageDescription | null {
   const token = /\S+/.exec(info.trim())?.[0] ?? "";
   return languageDescription(token);
 }
@@ -264,9 +263,7 @@ export function parseCodeBlock(state: EditorState, node: SyntaxNode): CodeBlock 
   const infoTo = infoNode ? infoNode.to : openFenceEnd;
   const infoText = infoNode ? state.sliceDoc(infoNode.from, infoNode.to) : "";
   const spaceBeforeInfo =
-    infoNode !== null &&
-    infoFrom > node.from &&
-    /\s/.test(state.sliceDoc(infoFrom - 1, infoFrom));
+    infoNode !== null && infoFrom > node.from && /\s/.test(state.sliceDoc(infoFrom - 1, infoFrom));
   const parsed = parseCodeInfo(infoText);
   const codeFrom = codeNode ? codeNode.from : infoTo;
   const codeTo = codeNode ? codeNode.to : infoTo;
@@ -501,9 +498,7 @@ export function openLanguageMenu(ctx: MenuContext): void {
     visibleButtons = [];
     for (const entry of entries) {
       const match =
-        !q ||
-        entry.id.toLowerCase().includes(q) ||
-        entry.label.toLowerCase().includes(q);
+        !q || entry.id.toLowerCase().includes(q) || entry.label.toLowerCase().includes(q);
       entry.button.hidden = !match;
       if (match) visibleButtons.push(entry.button);
     }

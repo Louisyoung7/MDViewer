@@ -1,10 +1,10 @@
-import type { EditorView, KeyBinding } from "@codemirror/view";
+import { deleteMarkupBackward } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import type { EditorView, KeyBinding } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { deleteMarkupBackward } from "@codemirror/lang-markdown";
-import { insertLink, toggleInline } from "./format";
 import { codeContentRange, findCodeBlockAt } from "./code-block";
+import { insertLink, toggleInline } from "./format";
 import { tableNavigateCell } from "./table";
 
 /** 光标是否在围栏代码块内（MUST 返回当前节点） */
@@ -119,7 +119,10 @@ function shiftListLines(view: EditorView, dir: 1 | -1): boolean {
   const targets = lines.filter((l) => LIST_LINE_RE.test(l.text));
   if (targets.length === 0) return false;
   // 多行选区里混有非列表行时不强改，交回默认缩进
-  if (sel.main.from !== sel.main.to && targets.length !== lines.filter((l) => l.text.trim() !== "").length) {
+  if (
+    sel.main.from !== sel.main.to &&
+    targets.length !== lines.filter((l) => l.text.trim() !== "").length
+  ) {
     return false;
   }
 
@@ -243,7 +246,25 @@ export const markdownKeymap: readonly KeyBinding[] = [
   // 表格内 Tab / Shift-Tab 先在单元格间跳转（并露出源码），否则回退列表缩进
   { key: "Tab", run: (view) => tableNavigateCell(view, 1) || indentListMore(view) },
   { key: "Shift-Tab", run: (view) => tableNavigateCell(view, -1) || indentListLess(view) },
-  { key: "Mod-b", run: (view) => (toggleInline(view, "**"), true) },
-  { key: "Mod-i", run: (view) => (toggleInline(view, "*"), true) },
-  { key: "Mod-k", run: (view) => (insertLink(view), true) },
+  {
+    key: "Mod-b",
+    run: (view) => {
+      toggleInline(view, "**");
+      return true;
+    },
+  },
+  {
+    key: "Mod-i",
+    run: (view) => {
+      toggleInline(view, "*");
+      return true;
+    },
+  },
+  {
+    key: "Mod-k",
+    run: (view) => {
+      insertLink(view);
+      return true;
+    },
+  },
 ];

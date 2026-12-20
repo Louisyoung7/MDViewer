@@ -41,8 +41,8 @@ export function svgIntrinsicSize(svg: SVGSVGElement): { width: number; height: n
     const n = Number.parseFloat(value);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
-  let width = parseDim(rawW);
-  let height = parseDim(rawH);
+  const width = parseDim(rawW);
+  const height = parseDim(rawH);
   const vb = svg.viewBox?.baseVal;
   const vbW = vb && vb.width > 0 ? vb.width : 0;
   const vbH = vb && vb.height > 0 ? vb.height : 0;

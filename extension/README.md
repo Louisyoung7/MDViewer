@@ -20,7 +20,7 @@ Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文�
 
 ## 使用
 
-1. 安装：`code --install-extension extension/mdviewer-0.1.0.vsix`（由 `npm run package:extension` 生成）。
+1. 安装：从 GitHub Releases 下载 `mdviewer-<version>.vsix` 后执行 `code --install-extension <下载的 .vsix>`；本地开发可用 `npm run package:extension` 生成 `extension/mdviewer-*.vsix` 再安装。
 2. 打开方式：
    - 编辑器右上角「Open With…」选择 **MDViewer Markdown Editor**；
    - 资源管理器右键 `.md` / `.markdown` → **Open with MDViewer**；

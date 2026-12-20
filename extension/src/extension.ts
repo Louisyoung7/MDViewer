@@ -48,7 +48,11 @@ export function activate(context: vscode.ExtensionContext): void {
         "*.md": VIEW_TYPE,
         "*.markdown": VIEW_TYPE,
       };
-      await config.update("workbench.editorAssociations", associations, vscode.ConfigurationTarget.Global);
+      await config.update(
+        "workbench.editorAssociations",
+        associations,
+        vscode.ConfigurationTarget.Global,
+      );
       void vscode.window.showInformationMessage(
         "已将 MDViewer 设为 Markdown 默认编辑器，重新打开 .md / .markdown 文件后生效。",
       );
@@ -60,7 +64,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("mdviewer.restoreDefaultEditor", async () => {
       const config = vscode.workspace.getConfiguration();
       const current = config.get<Record<string, string>>("workbench.editorAssociations");
-      const next: Record<string, string> = { ...(current && typeof current === "object" ? current : {}) };
+      const next: Record<string, string> = {
+        ...(current && typeof current === "object" ? current : {}),
+      };
       let changed = false;
       for (const pattern of ["*.md", "*.markdown"]) {
         if (next[pattern] === VIEW_TYPE) {
@@ -69,7 +75,11 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       }
       if (changed) {
-        await config.update("workbench.editorAssociations", next, vscode.ConfigurationTarget.Global);
+        await config.update(
+          "workbench.editorAssociations",
+          next,
+          vscode.ConfigurationTarget.Global,
+        );
       }
       void vscode.window.showInformationMessage(
         changed

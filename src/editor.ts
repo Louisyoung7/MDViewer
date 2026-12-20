@@ -1,45 +1,39 @@
-import { EditorState, Compartment } from "@codemirror/state";
+import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import {
-  EditorView,
-  keymap,
-  highlightActiveLine,
+  bracketMatching,
+  HighlightStyle,
+  indentOnInput,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { Compartment, EditorState } from "@codemirror/state";
+import {
   drawSelection,
   dropCursor,
+  EditorView,
+  highlightActiveLine,
+  keymap,
   rectangularSelection,
   type ViewUpdate,
 } from "@codemirror/view";
-import {
-  defaultKeymap,
-  history,
-  historyKeymap,
-  indentWithTab,
-} from "@codemirror/commands";
-import {
-  syntaxHighlighting,
-  HighlightStyle,
-  bracketMatching,
-  indentOnInput,
-} from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { GFM, Subscript, Superscript } from "@lezer/markdown";
-import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
-import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
-
-import { createLivePreview, tableField } from "./live-preview";
-import { tableClickHandler } from "./table";
-import { mathField, mathClickHandler } from "./math";
-import { svgField } from "./svg";
-import { mermaidField, mermaidClickHandler, mermaidThemePlugin } from "./mermaid";
 import {
+  type CodeBlockSettings,
   codeBlockSettingsField,
   resolveCodeLanguage,
   setCodeBlockSettings as setCodeBlockSettingsEffect,
-  type CodeBlockSettings,
 } from "./code-block";
-import { markdownKeymap } from "./keymap";
 import type { EditorHost } from "./host";
+import { markdownKeymap } from "./keymap";
+import { createLivePreview, tableField } from "./live-preview";
+import { mathClickHandler, mathField } from "./math";
+import { mermaidClickHandler, mermaidField, mermaidThemePlugin } from "./mermaid";
 import type { EditorTypography } from "./protocol";
+import { svgField } from "./svg";
+import { tableClickHandler } from "./table";
 import { editorTheme } from "./theme";
 
 /** 围栏代码块内的语言高亮配色 */
@@ -163,7 +157,9 @@ export function createEditor(opts: CreateEditorOptions) {
     '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
   function setTypography(t: EditorTypography) {
     const fontSize = Number.isFinite(t.fontSize) ? Math.min(40, Math.max(9, t.fontSize)) : 14.5;
-    const tabSize = Number.isFinite(t.tabSize) ? Math.min(12, Math.max(1, Math.round(t.tabSize))) : 4;
+    const tabSize = Number.isFinite(t.tabSize)
+      ? Math.min(12, Math.max(1, Math.round(t.tabSize)))
+      : 4;
     const family = t.fontFamily.trim() || DEFAULT_FONT_STACK;
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty("--md-font-family", family);
@@ -194,6 +190,8 @@ export function createEditor(opts: CreateEditorOptions) {
     setMode,
     setTypography,
     setCodeBlockSettings,
-    get mode() { return mode; },
+    get mode() {
+      return mode;
+    },
   };
 }

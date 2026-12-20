@@ -1,5 +1,7 @@
 import { chromium } from "playwright";
+import { createChecks, ensureDevServer } from "./lib/harness.mjs";
 
+const server = await ensureDevServer();
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
 
@@ -9,7 +11,7 @@ page.on("console", (m) => {
   if (m.type() === "error") errors.push("CONSOLE: " + m.text());
 });
 
-const URL = "http://127.0.0.1:5173/";
+const URL = server.url;
 await page.goto(URL, { waitUntil: "networkidle" });
 await page.evaluate(() => localStorage.removeItem("mdviewer.outlineWidth"));
 await page.reload({ waitUntil: "networkidle" });
@@ -94,8 +96,9 @@ await page.mouse.up();
 await page.waitForTimeout(100);
 report.clampMax = await snapshot();
 
-// 双击恢复默认
-await page.mouse.dblclick(box3.x + 3, y);
+// 双击恢复默认（重新读取当前拖拽条位置）
+const box4 = await page.locator("#outline-resizer").boundingBox();
+await page.mouse.dblclick(box4.x + box4.width / 2, y);
 await page.waitForTimeout(150);
 report.afterDblclick = await snapshot();
 
@@ -147,8 +150,57 @@ report.outlineShown = await snapshot();
 // 编辑器宽度与拖拽结果一致（CM6 已重新测量）
 report.editorFits = report.afterDrag.editorWidth === 1360 - report.afterDrag.outlineWidth;
 
+const { check, finish } = createChecks();
+const r = report;
+check("无页面错误", errors.length === 0, errors.join("\n"));
+check(
+  "初始大纲宽度 288 且拖拽条可见",
+  r.initial.outlineWidth === 288 &&
+    r.initial.resizerWidth === 6 &&
+    !r.initial.resizerHidden &&
+    r.initial.ariaNow === "288",
+);
+check(
+  "初始编辑器宽度联动",
+  r.initial.editorLeft === 288 &&
+    r.initial.editorWidth === 1072 &&
+    r.initial.scrollerWidth === 1072,
+);
+check("悬停拖拽条高亮与光标", r.hoverLine.hovered && r.hoverLine.cursor === "col-resize");
+check("拖拽开始状态", r.dragStart.dragging && r.dragStart.bodyResizing);
+check(
+  "拖拽中宽度跟随",
+  r.dragMid.outlineWidth === 338 && r.dragMid.editorLeft === 338 && r.dragMid.editorWidth === 1022,
+);
+check(
+  "拖拽结束持久化",
+  r.afterDrag.outlineWidth === 388 &&
+    r.afterDrag.stored === "388" &&
+    !r.afterDrag.dragging &&
+    !r.afterDrag.bodyResizing,
+);
+check("刷新后恢复宽度", r.afterReload.outlineWidth === 388 && r.afterReload.stored === "388");
+check("最小宽度钳制 160", r.clampMin.outlineWidth === 160 && r.clampMin.ariaNow === "160");
+check("最大宽度钳制 640", r.clampMax.outlineWidth === 640 && r.clampMax.editorWidth === 720);
+check("双击恢复默认 288", r.afterDblclick.outlineWidth === 288 && r.afterDblclick.stored === "288");
+check("键盘 Home 恢复 288", r.keyboard.home === 288 && r.keyboard.stored === "288");
+check(
+  "窄窗口自动收窄并在恢复后还原",
+  r.narrowWindow.narrow === 400 && r.narrowWindow.restored === 640,
+);
+check(
+  "隐藏大纲后拖拽条同步隐藏",
+  r.outlineHidden.outlineWidth === 0 &&
+    r.outlineHidden.resizerHidden &&
+    r.outlineHidden.editorWidth === 1360,
+);
+check("恢复大纲后宽度保持", r.outlineShown.outlineWidth === 640 && !r.outlineShown.resizerHidden);
+check("编辑器宽度与拖拽结果一致", r.editorFits === true);
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");
 
 await browser.close();
+await server.close();
+finish();

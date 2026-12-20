@@ -1,5 +1,7 @@
 import { chromium } from "playwright";
+import { createChecks, ensureDevServer } from "./lib/harness.mjs";
 
+const server = await ensureDevServer();
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
 const errors = [];
@@ -8,7 +10,7 @@ page.on("console", (m) => {
   if (m.type() === "error") errors.push("CONSOLE: " + m.text());
 });
 
-const URL = "http://127.0.0.1:5173/";
+const URL = server.url;
 await page.goto(URL, { waitUntil: "networkidle" });
 await page.evaluate(() => localStorage.removeItem("mdviewer.editorLayout"));
 await page.reload({ waitUntil: "networkidle" });
@@ -164,7 +166,99 @@ await page.waitForTimeout(80);
 const outsideClosed = await page.evaluate(() => document.getElementById("layout-menu").hidden);
 report.menuClose = { escClosed, outsideClosed };
 
+const { check, eq, finish } = createChecks();
+const r = report;
+check("无页面错误", errors.length === 0, errors.join("\n"));
+eq("autoDefault.mode", r.autoDefault.mode, "auto");
+eq("autoDefault.align", r.autoDefault.align, "center");
+check(
+  "auto 模式铺满编辑区且无水平溢出",
+  r.autoDefault.contentWidth === r.autoDefault.editorWidth &&
+    r.autoDefault.marginLeft === 0 &&
+    r.autoDefault.marginRight === 0 &&
+    r.autoDefault.scrollerScrollWidth <= r.autoDefault.scrollerClientWidth,
+);
+check(
+  "布局面板初始状态",
+  !r.menu.hidden &&
+    !r.menu.inputDisabled &&
+    r.menu.activeMode === "auto" &&
+    r.menu.activeAlign === "center",
+);
+check("布局面板提示文案", r.menu.hint.includes("自适应"));
+eq("fixedCenter.mode", r.fixedCenter.mode, "fixed");
+eq("fixedCenter.align", r.fixedCenter.align, "center");
+check(
+  "固定宽度居中",
+  r.fixedCenter.contentWidth === 800 &&
+    r.fixedCenter.marginLeft === r.fixedCenter.marginRight &&
+    r.fixedCenter.marginLeft === 136,
+);
+eq(
+  "fixedCenter 持久化",
+  r.fixedCenter.stored,
+  JSON.stringify({ widthMode: "fixed", width: 800, align: "center" }),
+);
+eq("fixedLeft.align", r.fixedLeft.align, "left");
+check(
+  "固定宽度左对齐",
+  r.fixedLeft.contentWidth === 800 &&
+    r.fixedLeft.marginLeft === 0 &&
+    r.fixedLeft.contentLeft === r.fixedLeft.editorLeft &&
+    r.fixedLeft.marginRight === 272,
+);
+eq("fixedRight.align", r.fixedRight.align, "right");
+check(
+  "固定宽度右对齐",
+  r.fixedRight.contentWidth === 800 &&
+    r.fixedRight.marginRight === 0 &&
+    r.fixedRight.contentRight === r.fixedRight.editorLeft + r.fixedRight.editorWidth &&
+    r.fixedRight.marginLeft === 272,
+);
+eq("clampedWide 超宽自动收缩", r.clampedWide.contentWidth, 1040);
+check(
+  "clampedWide 边距",
+  r.clampedWide.marginLeft === 16 &&
+    r.clampedWide.marginRight === 16 &&
+    r.clampedWide.stored.includes('"width":2000'),
+);
+eq("clampedInput", r.clampedInput, "2000");
+eq("clampedNarrow 最窄 360", r.clampedNarrow.contentWidth, 360);
+eq("clampedNarrowInput", r.clampedNarrowInput, "360");
+check(
+  "长行折行无水平溢出",
+  r.longLine.noHorizontalOverflow && r.longLine.scrollWidth <= r.longLine.clientWidth,
+);
+eq("backToAuto.mode", r.backToAuto.mode, "auto");
+check(
+  "切回 auto 铺满",
+  r.backToAuto.contentWidth === r.backToAuto.editorWidth &&
+    r.backToAuto.marginLeft === 0 &&
+    r.backToAuto.marginRight === 0,
+);
+eq("narrowFixed.mode", r.narrowFixed.mode, "fixed");
+check(
+  "窄窗口固定宽度自动收缩",
+  r.narrowFixed.contentWidth === 640 &&
+    r.narrowFixed.marginLeft === 16 &&
+    r.narrowFixed.marginRight === 16,
+);
+check(
+  "大纲拖拽后编辑面重新居中",
+  r.afterOutlineResize.contentWidth === 800 &&
+    r.afterOutlineResize.contentLeft - r.afterOutlineResize.editorLeft === 86,
+);
+check(
+  "刷新后恢复固定宽度布局",
+  r.afterReload.mode === "fixed" &&
+    r.afterReload.align === "center" &&
+    r.afterReload.contentWidth === 800,
+);
+check("面板 Esc / 点击外部关闭", r.menuClose.escClosed && r.menuClose.outsideClosed);
+
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
 console.log(errors.length ? errors.join("\n") : "none");
 await browser.close();
+await server.close();
+finish();

@@ -9,19 +9,23 @@
  * 3. 光标/选区所在的行（块标记）或所在节点（行内标记）视为 active，露出源码；
  *    离开即隐藏。一次 dispatch 内完成 decoration 重建，与光标移动同帧，无闪烁。
  */
-import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import {
+  EditorSelection,
+  EditorState,
+  type Extension,
+  type Range,
+  StateField,
+} from "@codemirror/state";
 import {
   Decoration,
+  type DecorationSet,
   EditorView,
   ViewPlugin,
-  WidgetType,
-  type DecorationSet,
   type ViewUpdate,
+  WidgetType,
 } from "@codemirror/view";
-import { EditorSelection, EditorState, StateField, type Extension, type Range } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
-import { copyTextToClipboard, isSafeLink, openExternalLink, type EditorHost } from "./host";
-import { findInlineMathInLine, MathWidget, mathBlocksOf } from "./math";
 import { headingAnchorsOf, parseAnchorHref, resolveAnchor } from "./anchors";
 import {
   CodeBlockToolsWidget,
@@ -31,6 +35,8 @@ import {
   isMermaidLanguage,
   parseCodeBlock,
 } from "./code-block";
+import { copyTextToClipboard, type EditorHost, isSafeLink, openExternalLink } from "./host";
+import { findInlineMathInLine, MathWidget, mathBlocksOf } from "./math";
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 import { createPreviewButton } from "./preview-window";
 import { mountTableHandles, openTableMenu, parseTableBlock, renderTableInline } from "./table";
@@ -41,7 +47,10 @@ const lineDeco = (cls: string) => Decoration.line({ class: cls });
 
 /** 标题右侧的锚点按钮：悬停标题时显示，点击复制 `#slug` 到剪贴板 */
 class HeadingAnchorWidget extends WidgetType {
-  constructor(readonly slug: string, readonly host: EditorHost) {
+  constructor(
+    readonly slug: string,
+    readonly host: EditorHost,
+  ) {
     super();
   }
   eq(other: HeadingAnchorWidget) {
@@ -67,7 +76,9 @@ class HeadingAnchorWidget extends WidgetType {
     });
     return btn;
   }
-  ignoreEvent() { return true; }
+  ignoreEvent() {
+    return true;
+  }
 }
 
 /** 引用图片是否指向 SVG（`.svg` 路径、带查询/锚点的 `.svg` 或 `data:image/svg+xml`） */
@@ -134,14 +145,15 @@ function parseHtmlImgTag(raw: string): { src: string; alt: string; title: string
   const body = raw.replace(/^<\s*img\b/i, "").replace(/\/?>\s*$/, "");
   const attrs: Record<string, string> = {};
   const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(body))) {
+  let m = re.exec(body);
+  while (m) {
     attrs[m[1].toLowerCase()] = (m[2] ?? m[3] ?? m[4] ?? "")
       .replace(/&amp;/g, "&")
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'");
+    m = re.exec(body);
   }
   const src = attrs.src?.trim();
   if (!src) return null;
@@ -168,9 +180,7 @@ class ImageWidget extends WidgetType {
   }
   toDOM() {
     const wrap = document.createElement("span");
-    wrap.className = this.below
-      ? "cm-md-image-wrap cm-md-image-below"
-      : "cm-md-image-wrap";
+    wrap.className = this.below ? "cm-md-image-wrap cm-md-image-below" : "cm-md-image-wrap";
     const img = document.createElement("img");
     img.className = "cm-md-image";
     img.src = this.src;
@@ -210,7 +220,9 @@ class ImageWidget extends WidgetType {
     return wrap;
   }
   /** 允许点击图片后把光标放进源码（露出 Markdown 语法） */
-  ignoreEvent() { return false; }
+  ignoreEvent() {
+    return false;
+  }
 }
 
 /**
@@ -218,12 +230,17 @@ class ImageWidget extends WidgetType {
  * 光标进入该块时由外层逻辑露出源码，因此不损失编辑能力。
  */
 class TableWidget extends WidgetType {
-  constructor(readonly rows: string[][], readonly aligns: ("left" | "center" | "right")[]) {
+  constructor(
+    readonly rows: string[][],
+    readonly aligns: ("left" | "center" | "right")[],
+  ) {
     super();
   }
   eq(other: TableWidget) {
-    return JSON.stringify(other.rows) === JSON.stringify(this.rows) &&
-      JSON.stringify(other.aligns) === JSON.stringify(this.aligns);
+    return (
+      JSON.stringify(other.rows) === JSON.stringify(this.rows) &&
+      JSON.stringify(other.aligns) === JSON.stringify(this.aligns)
+    );
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
@@ -268,7 +285,9 @@ class TableWidget extends WidgetType {
     return wrap;
   }
   /** 必须返回 false：返回 true 会让 CM 在 eventBelongsToEditor 里丢掉 mousedown，点击处理器收不到 */
-  ignoreEvent() { return false; }
+  ignoreEvent() {
+    return false;
+  }
 }
 
 /** 无序列表的 "-" 在非编辑态渲染成圆点（Obsidian / Typora 观感） */
@@ -279,13 +298,23 @@ class BulletWidget extends WidgetType {
     span.textContent = "•";
     return span;
   }
-  ignoreEvent() { return true; }
+  ignoreEvent() {
+    return true;
+  }
 }
 
 /** 任务列表复选框 widget，可点击切换 [ ] / [x] */
 class TaskCheckbox extends WidgetType {
-  constructor(readonly checked: boolean, readonly from: number, readonly to: number) { super(); }
-  eq(other: TaskCheckbox) { return other.checked === this.checked && other.from === this.from; }
+  constructor(
+    readonly checked: boolean,
+    readonly from: number,
+    readonly to: number,
+  ) {
+    super();
+  }
+  eq(other: TaskCheckbox) {
+    return other.checked === this.checked && other.from === this.from;
+  }
   toDOM(view: EditorView) {
     const box = document.createElement("input");
     box.type = "checkbox";
@@ -299,7 +328,9 @@ class TaskCheckbox extends WidgetType {
     });
     return box;
   }
-  ignoreEvent() { return false; }
+  ignoreEvent() {
+    return false;
+  }
 }
 
 /** 从 [from,to] 中挖掉公式等替换区间，返回剩余的普通文本段（避免 mark 与 replace 重叠） */
@@ -488,14 +519,20 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
   const lineClasses = new Map<number, Set<string>>();
   const addLineClass = (lineNo: number, cls: string) => {
     let set = lineClasses.get(lineNo);
-    if (!set) lineClasses.set(lineNo, (set = new Set()));
+    if (!set) {
+      set = new Set<string>();
+      lineClasses.set(lineNo, set);
+    }
     set.add(cls);
   };
   // 行属性（如代码块行号 data-ln）：与 class 分开收集，最后统一落成 line decoration
   const lineAttrs = new Map<number, Record<string, string>>();
   const addLineAttr = (lineNo: number, key: string, value: string) => {
     let attrs = lineAttrs.get(lineNo);
-    if (!attrs) lineAttrs.set(lineNo, (attrs = {}));
+    if (!attrs) {
+      attrs = {};
+      lineAttrs.set(lineNo, attrs);
+    }
     attrs[key] = value;
   };
 
@@ -545,10 +582,8 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
         .filter((b) => b.from < to && b.to > from)
         .map((b) => [b.from, b.to] as [number, number]),
     ];
-    const overlapsMath = (a: number, b: number) =>
-      visibleMath.some(([x, y]) => a < y && b > x);
-    const insideMath = (a: number, b: number) =>
-      visibleMath.some(([x, y]) => a >= x && b <= y);
+    const overlapsMath = (a: number, b: number) => visibleMath.some(([x, y]) => a < y && b > x);
+    const insideMath = (a: number, b: number) => visibleMath.some(([x, y]) => a >= x && b <= y);
 
     tree.iterate({
       from,
@@ -585,9 +620,7 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
                     }).range(nFrom, nTo),
                   );
                 } else if (isSvgImageSource(tag.src, src)) {
-                  out.push(
-                    activeImageDecoration(doc, nFrom, nTo, tag.alt, src, tag.title),
-                  );
+                  out.push(activeImageDecoration(doc, nFrom, nTo, tag.alt, src, tag.title));
                 }
               }
             }
@@ -612,9 +645,7 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
               }
               // 引用的 SVG：编辑态源码保留，图片继续显示在源码下方 / 后方
               if (isSvgImageSource(info.src, src)) {
-                out.push(
-                  activeImageDecoration(doc, nFrom, nTo, info.alt, src, info.title),
-                );
+                out.push(activeImageDecoration(doc, nFrom, nTo, info.alt, src, info.title));
               }
             }
           }
@@ -746,7 +777,10 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
           if (!activeLines.has(ln)) {
             const checked = state.sliceDoc(nFrom, nTo).includes("x");
             out.push(
-              Decoration.replace({ widget: new TaskCheckbox(checked, nFrom, nTo) }).range(nFrom, nTo),
+              Decoration.replace({ widget: new TaskCheckbox(checked, nFrom, nTo) }).range(
+                nFrom,
+                nTo,
+              ),
             );
           }
           return;
@@ -856,7 +890,10 @@ function clampFenceSelection(state: EditorState, sel: EditorSelection): EditorSe
     let block = findCodeBlockAt(state, pos)?.block ?? null;
     // 行首正好落在语法树边界（例如文档以代码块开头，pos = 0）时 resolveInner(-1) 可能拿不到
     // FencedCode，往行内探一个字符再判断这一行是不是围栏行
-    if ((!block || (lineNo !== block.firstLine && lineNo !== block.closeFenceLine)) && line.length > 0) {
+    if (
+      (!block || (lineNo !== block.firstLine && lineNo !== block.closeFenceLine)) &&
+      line.length > 0
+    ) {
       const near = findCodeBlockAt(state, line.from + 1)?.block ?? null;
       if (near && (near.firstLine === lineNo || near.closeFenceLine === lineNo)) block = near;
     }
@@ -873,9 +910,7 @@ function clampFenceSelection(state: EditorState, sel: EditorSelection): EditorSe
     }
     return pos;
   };
-  const ranges = sel.ranges.map((r) =>
-    EditorSelection.range(clampPos(r.from), clampPos(r.to)),
-  );
+  const ranges = sel.ranges.map((r) => EditorSelection.range(clampPos(r.from), clampPos(r.to)));
   if (!changed) return null;
   return EditorSelection.create(ranges, sel.mainIndex);
 }
@@ -1053,7 +1088,10 @@ function buildTableDeco(state: EditorState, tables: TableData[]): DecorationSet 
     const to = Math.min(t.to, doc.length);
     if (to <= from) continue;
     out.push(
-      Decoration.replace({ block: true, widget: new TableWidget(t.rows, t.aligns) }).range(from, to),
+      Decoration.replace({ block: true, widget: new TableWidget(t.rows, t.aligns) }).range(
+        from,
+        to,
+      ),
     );
   }
   return Decoration.set(out, true);

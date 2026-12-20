@@ -1,162 +1,23 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import {
   applyWebviewEdits,
-  isSafeExternalUrl,
-  type EditorAlign,
-  type EditorSettings,
-  type EditorViewMode,
-  type EditorWidthMode,
   type HostToWebviewMessage,
+  isSafeExternalUrl,
   type WebviewEdit,
   type WebviewToHostMessage,
 } from "../../src/protocol";
+import { readEditorSettings } from "./editorSettings";
+import {
+  DEFAULT_IMAGE_SUBDIR,
+  decodeImagePayload,
+  formatImageStamp,
+  sanitizeImageSubdir,
+} from "./imageStorage";
+import { localResourceRoots, renderWebviewHtml, resourceUris } from "./webviewHtml";
 
 export const VIEW_TYPE = "mdviewer.markdownEditor";
-
-/** 给 Vite 产出的 index.html 注入 CSP/nonce，并把 ./assets/... 改写成 webview 资源 URI */
-export function renderWebviewHtml(
-  webview: vscode.Webview,
-  webviewRoot: vscode.Uri,
-  template?: string,
-): string {
-  const html = template ?? readFileSync(path.join(webviewRoot.fsPath, "index.html"), "utf8");
-  const nonce = randomBytes(16).toString("base64");
-  const asset = (rel: string) =>
-    webview.asWebviewUri(vscode.Uri.joinPath(webviewRoot, rel)).toString();
-
-  let out = html.replace(
-    /\b(src|href)="\.\/([^"]+)"/g,
-    (_match, attr: string, rel: string) => `${attr}="${asset(rel)}"`,
-  );
-  // 给所有 <script> 加 nonce（含 Vite 可能生成的内联脚本）
-  out = out.replace(/<script\b(?![^>]*\bnonce=)/g, `<script nonce="${nonce}"`);
-
-  const csp = [
-    "default-src 'none'",
-    `img-src ${webview.cspSource} https: data: blob:`,
-    `style-src ${webview.cspSource} 'unsafe-inline'`,
-    `font-src ${webview.cspSource}`,
-    `media-src ${webview.cspSource}`,
-    // cspSource 用于加载 Vite 的动态 chunk（language-data 按语言懒加载高亮器）
-    `script-src ${webview.cspSource} 'nonce-${nonce}'`,
-  ].join("; ");
-  out = out.replace(/<head(\s[^>]*)?>/i, (head) => `${head}\n    <meta http-equiv="Content-Security-Policy" content="${csp}">`);
-  return out;
-}
-
-/** webview 可读取的本地资源根：扩展自身（含 media/webview）、工作区、文档所在目录 */
-function localResourceRoots(extensionUri: vscode.Uri, documentUri: vscode.Uri): vscode.Uri[] {
-  const roots: vscode.Uri[] = [extensionUri, vscode.Uri.joinPath(extensionUri, "media")];
-  for (const folder of vscode.workspace.workspaceFolders ?? []) roots.push(folder.uri);
-  if (documentUri.scheme === "file") roots.push(vscode.Uri.joinPath(documentUri, ".."));
-  return roots;
-}
-
-/** 文档目录 / 工作区根对应的 webview 资源前缀（带结尾 /），供 webview 解析图片相对路径 */
-function resourceUris(
-  webview: vscode.Webview,
-  document: vscode.TextDocument,
-): { resourceBase: string; resourceRoot: string | null } {
-  const withSlash = (u: string) => (u.endsWith("/") ? u : `${u}/`);
-  let resourceBase = "";
-  if (document.uri.scheme === "file") {
-    resourceBase = withSlash(webview.asWebviewUri(vscode.Uri.joinPath(document.uri, "..")).toString());
-  }
-  const folder =
-    vscode.workspace.getWorkspaceFolder(document.uri) ??
-    (vscode.workspace.workspaceFolders?.length ? vscode.workspace.workspaceFolders[0] : undefined);
-  const resourceRoot = folder ? withSlash(webview.asWebviewUri(folder.uri).toString()) : null;
-  return { resourceBase, resourceRoot };
-}
-
-/**
- * 读取宿主设置：
- * - 编辑器排版来自 `editor.*`（含 `[markdown]` 语言覆盖）
- * - 扩展行为来自 `mdviewer.*`
- */
-export function readEditorSettings(document: vscode.TextDocument): EditorSettings {
-  const editorScope = { uri: document.uri, languageId: document.languageId };
-  const editorConfig = vscode.workspace.getConfiguration("editor", editorScope);
-  const mdConfig = vscode.workspace.getConfiguration("mdviewer", document.uri);
-
-  const fontFamily = editorConfig.get<string>("fontFamily", "");
-  const wordWrap = editorConfig.get<string>("wordWrap", "off");
-  const defaultMode = mdConfig.get<string>("defaultMode", "live");
-  const widthMode = mdConfig.get<string>("defaultWidthMode", "auto");
-  const align = mdConfig.get<string>("editorAlign", "center");
-  const widthRaw = mdConfig.get<number>("editorWidth", 860);
-  const codeLineNumbers = mdConfig.get<boolean>("codeLineNumbers", false);
-
-  return {
-    typography: {
-      fontFamily: typeof fontFamily === "string" ? fontFamily : "",
-      fontSize: Number.isFinite(editorConfig.get<number>("fontSize", 14))
-        ? editorConfig.get<number>("fontSize", 14)
-        : 14,
-      lineHeight: Number.isFinite(editorConfig.get<number>("lineHeight", 0))
-        ? editorConfig.get<number>("lineHeight", 0)
-        : 0,
-      tabSize: Math.min(12, Math.max(1, Math.round(editorConfig.get<number>("tabSize", 4) || 4))),
-      wordWrap: wordWrap !== "off",
-    },
-    defaultMode: (defaultMode === "source" ? "source" : "live") satisfies EditorViewMode,
-    showBlockHandle: mdConfig.get<boolean>("showBlockHandle", true),
-    codeLineNumbers: codeLineNumbers === true,
-    layout: {
-      widthMode: (widthMode === "fixed" ? "fixed" : "auto") satisfies EditorWidthMode,
-      width: Math.min(2000, Math.max(360, Math.round(Number.isFinite(widthRaw) ? widthRaw : 860))),
-      align: (align === "left" || align === "right" ? align : "center") satisfies EditorAlign,
-    },
-  };
-}
-
-const IMAGE_MIME_EXT: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/jpg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-  "image/bmp": "bmp",
-  "image/avif": "avif",
-  "image/svg+xml": "svg",
-};
-const IMAGE_EXT_ALLOWED = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg"]);
-const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
-
-/** 根据 MIME 或原文件名推断图片扩展名；不支持的格式返回 null */
-export function normalizeImageExtension(mimeType: string, fileName: string): string | null {
-  const byMime = IMAGE_MIME_EXT[(mimeType || "").toLowerCase()];
-  if (byMime) return byMime;
-  const base = path.basename(fileName || "");
-  const dot = base.lastIndexOf(".");
-  const raw = dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
-  if (!IMAGE_EXT_ALLOWED.has(raw)) return null;
-  return raw === "jpeg" ? "jpg" : raw;
-}
-
-/** 图片保存子目录：只保留安全的相对路径片段（禁止绝对路径与 .. 逃逸） */
-/** 粘贴图片默认保存子目录（对齐 Typora 的 assets 习惯；显式配置为空则保存到同级目录） */
-export const DEFAULT_IMAGE_SUBDIR = "assets";
-
-export function sanitizeImageSubdir(raw: string): string {
-  return String(raw ?? "")
-    .replace(/\\/g, "/")
-    .split("/")
-    .map((s) => s.trim())
-    .filter((s) => s !== "" && s !== "." && s !== "..")
-    .join("/");
-}
-
-function formatImageStamp(date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
-    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
-  );
-}
 
 async function pathExists(uri: vscode.Uri): Promise<boolean> {
   try {
@@ -258,8 +119,10 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
     disposables.push(
       vscode.workspace.onDidChangeConfiguration((event) => {
         const affectedEditor =
-          event.affectsConfiguration("editor", { uri: document.uri, languageId: document.languageId }) ||
-          event.affectsConfiguration("editor", document.uri);
+          event.affectsConfiguration("editor", {
+            uri: document.uri,
+            languageId: document.languageId,
+          }) || event.affectsConfiguration("editor", document.uri);
         const affectedViewer = event.affectsConfiguration("mdviewer", document.uri);
         if (!affectedEditor && !affectedViewer) return;
         if (session.ready) post({ type: "settings", settings: readEditorSettings(document) });
@@ -288,7 +151,10 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
      * - 先校验 `syncedText + changes === text`，增量基于过期内容时丢弃并回发宿主真值
      * - 应用前更新快照，onDidChangeTextDocument 中 `text === syncedText` 即识别为回声
      */
-    const applyWebviewEditsToDocument = async (edits: WebviewEdit[], text: string): Promise<void> => {
+    const applyWebviewEditsToDocument = async (
+      edits: WebviewEdit[],
+      text: string,
+    ): Promise<void> => {
       if (session.disposed) return;
       try {
         const doc = session.document;
@@ -312,7 +178,11 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         for (const change of [...edits].sort((a, b) => a.from - b.from)) {
           const from = Math.max(0, Math.min(change.from, docLength));
           const to = Math.max(from, Math.min(change.to, docLength));
-          edit.replace(doc.uri, new vscode.Range(doc.positionAt(from), doc.positionAt(to)), change.insert);
+          edit.replace(
+            doc.uri,
+            new vscode.Range(doc.positionAt(from), doc.positionAt(to)),
+            change.insert,
+          );
         }
         // 先更新快照，applyEdit 触发的 onDidChangeTextDocument 才会被识别为回声
         session.syncedText = text;
@@ -359,7 +229,10 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           post({ type: "status", message: `已保存 ${fileName()}` });
         }
       } catch (err) {
-        post({ type: "status", message: `保存失败：${err instanceof Error ? err.message : String(err)}` });
+        post({
+          type: "status",
+          message: `保存失败：${err instanceof Error ? err.message : String(err)}`,
+        });
       }
     };
 
@@ -384,7 +257,10 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         await vscode.workspace.fs.writeFile(target, Buffer.from(text, "utf8"));
         post({ type: "status", message: `已导出 ${path.basename(target.fsPath || target.path)}` });
       } catch (err) {
-        post({ type: "status", message: `导出失败：${err instanceof Error ? err.message : String(err)}` });
+        post({
+          type: "status",
+          message: `导出失败：${err instanceof Error ? err.message : String(err)}`,
+        });
       }
     };
 
@@ -399,16 +275,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         if (document.uri.scheme !== "file") {
           throw new Error("当前文档不是本地文件，请先保存 Markdown 后再插入图片");
         }
-        if (typeof data !== "string" || data.length === 0) throw new Error("图片数据为空");
-        const cleaned = data.replace(/\s+/g, "");
-        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned) || cleaned.length % 4 !== 0) {
-          throw new Error("图片数据格式无效");
-        }
-        const bytes = Buffer.from(cleaned, "base64");
-        if (bytes.length === 0) throw new Error("图片数据为空");
-        if (bytes.length > MAX_IMAGE_BYTES) throw new Error("图片过大（超过 25MB）");
-        const ext = normalizeImageExtension(mimeType, fileName);
-        if (!ext) throw new Error("不支持的图片格式");
+        const { bytes, ext } = decodeImagePayload(data, mimeType, fileName);
 
         const configured = vscode.workspace
           .getConfiguration("mdviewer", document.uri)
