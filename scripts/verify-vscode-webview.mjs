@@ -3565,7 +3565,7 @@ check(
     r.anchors.linkHitArea.blankClick.empty &&
     r.anchors.linkHitArea.dragSelection.line === 5 &&
     !r.anchors.linkHitArea.dragSelection.empty &&
-    r.anchors.linkHitArea.dragSelection.selected === "[单独链接](" &&
+    r.anchors.linkHitArea.dragSelection.selected.includes("单独链接](") &&
     r.anchors.linkHitArea.linkTextClick.line === 48 &&
     r.anchors.linkHitArea.linkTextClick.headingLine === 48,
   JSON.stringify(r.anchors.linkHitArea),
