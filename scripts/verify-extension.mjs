@@ -64,6 +64,12 @@ class TabInputCustom {
     this.uri = uri;
   }
 }
+const ViewColumn = {
+  Active: -1,
+  Beside: -2,
+  One: 1,
+  Two: 2,
+};
 
 class FakeDocument {
   constructor(uri, text) {
@@ -233,6 +239,7 @@ const vscode = {
   Range,
   WorkspaceEdit,
   TabInputCustom,
+  ViewColumn,
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   workspace,
   commands: {
@@ -383,6 +390,12 @@ report.manifest = (() => {
     commands: pkg.contributes.commands.map((c) => c.command),
     configKeys: Object.keys(pkg.contributes.configuration.properties),
     explorerMenu: pkg.contributes.menus["explorer/context"].map((m) => m.command),
+    editorTitleMenu: pkg.contributes.menus["editor/title"].map((m) => ({
+      command: m.command,
+      when: m.when,
+      group: m.group,
+    })),
+    openSourceIcon: pkg.contributes.commands.find((c) => c.command === "mdviewer.openSource")?.icon,
   };
 })();
 
@@ -805,6 +818,12 @@ report.sideEffects = {
   await state.commands["mdviewer.openWith"]();
   report.commandOpenWithNoTarget = state.infoMessages.at(-1);
 
+  // 在新标签页用默认文本编辑器打开源码
+  await state.commands["mdviewer.openSource"](target);
+  report.commandOpenSource = state.executed.at(-1);
+  await state.commands["mdviewer.openSource"]();
+  report.commandOpenSourceNoTarget = state.infoMessages.at(-1);
+
   // 设为默认：保留已有其它关联，只写入 *.md / *.markdown
   state.settings["workbench.editorAssociations"] = { "*.txt": "default" };
   await state.commands["mdviewer.setAsDefault"]();
@@ -928,6 +947,7 @@ check(
 eq("manifest.viewType", report.manifest.viewType, "mdviewer.markdownEditor");
 deepEq("manifest.commands", report.manifest.commands, [
   "mdviewer.openWith",
+  "mdviewer.openSource",
   "mdviewer.setAsDefault",
   "mdviewer.restoreDefaultEditor",
 ]);
@@ -941,10 +961,19 @@ deepEq("manifest.configKeys", report.manifest.configKeys, [
   "mdviewer.codeLineNumbers",
 ]);
 deepEq("manifest.explorerMenu", report.manifest.explorerMenu, ["mdviewer.openWith"]);
+deepEq("manifest.editorTitleMenu", report.manifest.editorTitleMenu, [
+  {
+    command: "mdviewer.openSource",
+    when: "activeCustomEditorId == mdviewer.markdownEditor",
+    group: "navigation@1",
+  },
+]);
+eq("manifest.openSourceIcon", report.manifest.openSourceIcon, "$(edit)");
 eq("registration.viewType", report.registration.viewType, report.registration.contributesViewType);
 check("registration.retainContext", report.registration.retainContext);
 check("registration.multipleEditors", report.registration.multipleEditors);
 deepEq("registration.registeredCommands", report.registration.registeredCommands, [
+  "mdviewer.openSource",
   "mdviewer.openWith",
   "mdviewer.restoreDefaultEditor",
   "mdviewer.setAsDefault",
@@ -1125,6 +1154,19 @@ deepEq("commandOpenWith", report.commandOpenWith, {
   ],
 });
 eq("commandOpenWithNoTarget", report.commandOpenWithNoTarget, "没有可打开的 Markdown 文件");
+deepEq("commandOpenSource", report.commandOpenSource, {
+  id: "vscode.openWith",
+  args: [
+    {
+      scheme: "file",
+      path: "/home/louis/proj/docs/guide.md",
+      fsPath: "/home/louis/proj/docs/guide.md",
+    },
+    "default",
+    { viewColumn: -1, preview: false },
+  ],
+});
+eq("commandOpenSourceNoTarget", report.commandOpenSourceNoTarget, "没有可打开的 Markdown 文件");
 deepEq("commandSetDefault", report.commandSetDefault.updated, {
   key: "workbench.editorAssociations",
   value: {

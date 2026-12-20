@@ -2,7 +2,7 @@
   "name": "mdviewer",
   "displayName": "MDViewer Markdown",
   "description": "Obsidian 风格的 Markdown Live Preview 编辑器（CodeMirror 6）：渲染态显示、点击露源码，支持大纲、宽度对齐、公式与表格。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "louisyoung7",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -51,6 +51,12 @@
         "category": "MDViewer"
       },
       {
+        "command": "mdviewer.openSource",
+        "title": "Open Source in New Tab",
+        "category": "MDViewer",
+        "icon": "$(edit)"
+      },
+      {
         "command": "mdviewer.setAsDefault",
         "title": "Set as Default Editor for Markdown",
         "category": "MDViewer"
@@ -62,6 +68,13 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "mdviewer.openSource",
+          "when": "activeCustomEditorId == mdviewer.markdownEditor",
+          "group": "navigation@1"
+        }
+      ],
       "explorer/context": [
         {
           "command": "mdviewer.openWith",

@@ -51,7 +51,7 @@
 ### 📝 Live Preview 与源码模式
 
 - 标题、粗体 / 斜体 / 删除线、行内代码、链接、图片、引用、分割线、列表与任务列表（可点击勾选）
-- 光标进入节点显示源码，移出恢复渲染；支持一键切换 Live / Source 模式
+- 光标进入节点显示源码，移出恢复渲染；支持一键切换 Live / Source 模式；VS Code 编辑器标题栏铅笔按钮可在新标签页查看并编辑文档源码
 - 文档始终是纯 Markdown，无专有格式或锁定
 
 ### 📊 可编辑表格
@@ -148,6 +148,17 @@ code --install-extension mdviewer-<version>.vsix
 - 命令面板运行 `MDViewer: Open with MDViewer`
 - 设为默认编辑器：`MDViewer: Set as Default Editor for Markdown`
 - 恢复 VS Code 默认：`MDViewer: Restore VS Code Default Editor for Markdown`
+- 也可直接在 `settings.json` 中指定默认关联（支持工作区级配置）：
+
+```json
+"workbench.editorAssociations": {
+  "*.md": "mdviewer.markdownEditor",
+  "*.markdown": "mdviewer.markdownEditor"
+}
+```
+
+  删除对应条目即可恢复 VS Code 默认文本编辑器。
+- 编辑器标题栏的铅笔按钮 **Open Source in New Tab**（命令面板同名命令）会在新标签页用默认文本编辑器打开当前文档源码，并与 MDViewer 实时同步。
 
 <details>
 <summary><b>从源码构建扩展</b></summary>
@@ -376,12 +387,12 @@ node scripts/bench.mjs                 # 性能基准（P95）
 - `.github/workflows/ci.yml`：在 `main` 分支 push、Pull Request 与手动触发时运行。安装依赖与 Playwright Chromium 后依次执行版本一致性检查、Biome lint / 格式校验、两侧类型检查、Vitest 单测、`test:e2e`（构建并运行全部 verify-* 脚本），最后打包扩展并上传 `mdviewer-vsix` artifact（包含 `extension/mdviewer-*.vsix`）。
 - **CI 只负责校验与构建，不创建 tag，也不发布 Release**；每次发布由维护者手动完成并撰写发布说明。
 
-发版步骤（以 `0.1.0` 为例）：
+发版步骤（以 `<version>` 表示新版本号，如 `0.1.1`）：
 
 1. 同步版本号并更新 `extension/CHANGELOG.md`：
 
    ```bash
-   npm run version:set -- 0.1.0
+   npm run version:set -- <version>
    npm run check:versions
    ```
 
@@ -395,15 +406,15 @@ node scripts/bench.mjs                 # 性能基准（P95）
 3. 提交版本、打 tag 并推送：
 
    ```bash
-   git commit -am "chore: release 0.1.0"
-   git tag v0.1.0
+   git commit -am "chore: release <version>"
+   git tag v<version>
    git push origin main --tags
    ```
 
-4. 等待 CI 通过后，在 GitHub Releases 页面基于 `v0.1.0` tag 手动创建 Release，按 `extension/CHANGELOG.md` 撰写发布说明，并上传 `extension/mdviewer-0.1.0.vsix`（或下载 CI 的 `mdviewer-vsix` artifact 中的 `.vsix`）。也可使用命令行手动创建：
+4. 等待 CI 通过后，在 GitHub Releases 页面基于 `v<version>` tag 手动创建 Release，按 `extension/CHANGELOG.md` 撰写发布说明，并上传 `extension/mdviewer-<version>.vsix`（或下载 CI 的 `mdviewer-vsix` artifact 中的 `.vsix`）。也可使用命令行手动创建：
 
    ```bash
-   gh release create v0.1.0 extension/mdviewer-0.1.0.vsix --title "v0.1.0" --notes-file extension/CHANGELOG.md
+   gh release create v<version> extension/mdviewer-<version>.vsix --title "v<version>" --notes-file extension/CHANGELOG.md
    ```
 
    版本一致性脚本在 `GITHUB_REF_NAME` 为 `v*` 时会同时校验 tag 与版本号一致。

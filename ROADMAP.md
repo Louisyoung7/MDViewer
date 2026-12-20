@@ -19,7 +19,7 @@
 - [x] **2. 打包 `.vsix` 并补齐扩展入口**
   - [x] `extension/package.json`：`publisher`（louisyoung7）、`license` MIT、`icon`（`media/icon.png` 128×128）、`keywords`、`categories`；移除 `private`
   - [x] 仓库根 `README.md` + `LICENSE`；扩展目录 `extension/README.md` + `LICENSE` + `.vscodeignore`
-  - [x] 命令：`MDViewer: Open with MDViewer`（资源管理器右键 `.md` / `.markdown` 可见）、`Set as Default Editor for Markdown`（写用户级 `workbench.editorAssociations`，保留其它已有项）、`Restore VS Code Default Editor for Markdown`
+  - [x] 命令：`MDViewer: Open with MDViewer`（资源管理器右键 `.md` / `.markdown` 可见）、`MDViewer: Open Source in New Tab`（编辑器标题栏铅笔按钮，新标签页用默认文本编辑器打开源码并与 MDViewer 实时同步）、`Set as Default Editor for Markdown`（写用户级 `workbench.editorAssociations`，保留其它已有项；也支持在 `settings.json` 的 `workbench.editorAssociations` 中直接配置）、`Restore VS Code Default Editor for Markdown`
   - [x] 配置项（`contributes.configuration`，均已生效）：`mdviewer.defaultMode`、`mdviewer.showBlockHandle`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`
   - [x] 打包脚本：`npm run package:extension`（版本检查 → 类型检查 → Biome lint → `build:all` → `vsce package --no-dependencies`），产物 `extension/mdviewer-0.1.0.vsix`（最近一次打包约 383 文件 / 约 2.6MB，含 KaTeX 与 Mermaid 惰性 chunk；阶段二公式落地时为 183 文件 / 1.57MB），`*.vsix` 已加入 `.gitignore`；`.gitignore` 改为只忽略 `extension/media/webview/` 以保留图标
   - [x] 验收：`verify-extension.mjs` 校验 manifest、图标/README/LICENSE 存在、命令注册与执行、setAsDefault/restore 配置合并逻辑；vsix 打包成功
@@ -185,7 +185,9 @@
 - `1e4b141` 第 6 项表格增强 M7 + M8：常驻可编辑表格 widget / 单元格就地编辑 / 内联格式与公式 / Tab 导航 / 行列对齐命令与菜单
 - `245224e` 第 6 项 M9：表格行/列悬停握柄与专属菜单、无首尾管道符与紧跟文本行表格解析修复
 - `8179653` / `485a8b1` / `995d09e` 工程化收尾（Biome/Vitest/E2E 断言、CI 与发布流程）、断言兼容调整与 README 重写
-- 引用图片编辑态：所有 Markdown 引用图片（含普通位图）与独立 HTML `<img>` 和 SVG / 多行公式一样，源码在上、渲染在下（独占一行）；混排图片紧跟源码之后
+- 引用图片编辑态：所有 Markdown 引用图片（含普通位图）与独立 HTML `<img>` 和 SVG / 多行公式一样，源码在上、渲染在下（独占一行）；混排图片紧跟源码之后（`76ec260`）
+- 行高语义兼容：按 VS Code 语义换算 `editor.lineHeight`（0 自动、<8 倍数、≥8 像素、8–150px），修复 TRAE 默认行高 1.73 被误当 2px 的问题（`8002944`）
+- 编辑器标题栏 `Open Source in New Tab` 铅笔按钮与 `settings.json` 默认关联配置说明；发布 `v0.1.1`
 - 下一项：阶段三第 10 项「设置面板」
 
 ## 完成定义（每项通用）

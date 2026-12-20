@@ -1435,10 +1435,13 @@ await page.waitForTimeout(200);
     };
   });
 
+  await page.evaluate(() => {
+    document.querySelector(".cm-md-mermaid-block")?.scrollIntoView({ block: "center" });
+  });
+  await page.waitForTimeout(200);
   const graphPoint = await page.evaluate(() => {
     const b = document.querySelector(".cm-md-mermaid-block");
     if (!b) return null;
-    b.scrollIntoView({ block: "center" });
     const r = b.getBoundingClientRect();
     return { x: r.left + Math.min(80, r.width / 2), y: r.top + Math.min(40, r.height / 2) };
   });
@@ -1451,6 +1454,9 @@ await page.waitForTimeout(200);
     const lastCodeLine = document.querySelector(".cm-md-code-last");
     const lastCodeRect = lastCodeLine?.getBoundingClientRect();
     const belowRect = below?.getBoundingClientRect();
+    const mermaidHeads = [...document.querySelectorAll(".cm-md-code-head")].filter(
+      (h) => h.querySelector(".cm-md-lang-badge")?.textContent === "mermaid",
+    );
     return {
       lineText: v.state.doc.lineAt(pos).text,
       blockCount: document.querySelectorAll(".cm-md-mermaid-block").length,
@@ -1459,11 +1465,9 @@ await page.waitForTimeout(200);
         ?.querySelector(".cm-md-mermaid-canvas")
         ?.shadowRoot?.querySelector("svg"),
       widgetBelowSource: !!lastCodeRect && !!belowRect && belowRect.top >= lastCodeRect.bottom - 1,
-      codeHeads: document.querySelectorAll(".cm-md-code-head").length,
-      badge: document.querySelector(".cm-md-lang-badge")?.textContent ?? null,
-      headHeight: Math.round(
-        document.querySelector(".cm-md-code-head")?.getBoundingClientRect().height ?? 0,
-      ),
+      codeHeads: mermaidHeads.length,
+      badge: mermaidHeads[0]?.querySelector(".cm-md-lang-badge")?.textContent ?? null,
+      headHeight: Math.round(mermaidHeads[0]?.getBoundingClientRect().height ?? 0),
       sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
         l.textContent.includes("A[Markdown 源码]"),
       ),
@@ -1489,7 +1493,9 @@ await page.waitForTimeout(200);
       (b) => b.dataset.mermaidState,
     ),
     belowCount: document.querySelectorAll(".cm-md-mermaid-block.cm-md-mermaid-below").length,
-    codeHeads: document.querySelectorAll(".cm-md-code-head").length,
+    codeHeads: [...document.querySelectorAll(".cm-md-code-head")].filter(
+      (h) => h.querySelector(".cm-md-lang-badge")?.textContent === "mermaid",
+    ).length,
     sourceVisible: [...document.querySelectorAll(".cm-line")].some((l) =>
       l.textContent.includes("A[Markdown 源码]"),
     ),

@@ -38,6 +38,21 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
+  // 编辑器标题栏铅笔按钮：在新标签页用默认文本编辑器打开当前文档源码
+  context.subscriptions.push(
+    vscode.commands.registerCommand("mdviewer.openSource", async (resource?: unknown) => {
+      const uri = resolveTargetUri(resource);
+      if (!uri) {
+        void vscode.window.showInformationMessage("没有可打开的 Markdown 文件");
+        return;
+      }
+      await vscode.commands.executeCommand("vscode.openWith", uri, "default", {
+        viewColumn: vscode.ViewColumn.Active,
+        preview: false,
+      });
+    }),
+  );
+
   // 把 MDViewer 设为 .md / .markdown 的默认编辑器（写入用户级 workbench.editorAssociations）
   context.subscriptions.push(
     vscode.commands.registerCommand("mdviewer.setAsDefault", async () => {
