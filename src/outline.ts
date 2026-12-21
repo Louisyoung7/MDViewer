@@ -223,6 +223,21 @@ export class Outline {
       this.activeEl?.classList.remove("active");
       next?.classList.add("active");
       this.activeEl = next;
+      if (next) this.revealActive(next);
+    }
+  }
+
+  /** 高亮项落在侧边栏可视区之外时，用最小滚动量把它带入视野 */
+  private revealActive(row: HTMLElement) {
+    const box = this.container.getBoundingClientRect();
+    // 隐藏节点（处于折叠子树）或未布局时 offsetTop/矩形无效，跳过
+    if (box.height <= 0 || row.offsetParent === null) return;
+    const rect = row.getBoundingClientRect();
+    const margin = 24;
+    if (rect.top < box.top + margin) {
+      this.container.scrollTop -= box.top + margin - rect.top;
+    } else if (rect.bottom > box.bottom - margin) {
+      this.container.scrollTop += rect.bottom - (box.bottom - margin);
     }
   }
 

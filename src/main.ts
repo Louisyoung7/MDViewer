@@ -144,6 +144,35 @@ function jumpToLine(line: number) {
   view.focus();
 }
 
+/**
+ * 目录高亮跟随视口阅读位置，而不是停留在最后一次光标所在标题。
+ * 滚轮滚动不会改变光标（selection），onCursor 不会触发，所以单独监听编辑区滚动。
+ * 锚点取视口 30% 高度，与点击大纲跳转的落点一致：跳转后高亮稳定不跳动。
+ */
+let scrollSyncRaf = 0;
+view.scrollDOM.addEventListener(
+  "scroll",
+  () => {
+    if (scrollSyncRaf) return;
+    scrollSyncRaf = requestAnimationFrame(() => {
+      scrollSyncRaf = 0;
+      const scroller = view.scrollDOM;
+      const box = scroller.getBoundingClientRect();
+      if (box.height <= 0 || box.width <= 0) return;
+      const content = view.contentDOM.getBoundingClientRect();
+      // x 落在正文内容区左缘（避开行号 gutter），y 取视口 30% 阅读锚点
+      const x = content.left + Math.min(20, Math.max(1, content.width / 4));
+      const y = box.top + box.height * OUTLINE_JUMP_TOP_RATIO;
+      // precise=false：坐标落在渲染块/widget 上也返回最近的估算位置，保证 live 预览下可用
+      const pos = view.posAtCoords({ x, y }, false);
+      const line = view.state.doc.lineAt(Math.max(0, Math.min(pos, view.state.doc.length))).number;
+      currentLine = line;
+      outline.setActiveLine(line);
+    });
+  },
+  { passive: true },
+);
+
 function replaceDoc(doc: string) {
   commitActiveTableCell(view);
   view.dispatch({
