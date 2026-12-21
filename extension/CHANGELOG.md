@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.2.3
+
+### 修复
+
+- **外部改写 Markdown 文件后渲染不刷新**：修复 AI 助手等外部程序直接改写磁盘上的 `.md` 文件后，VS Code 重载文档触发的变更事件 `contentChanges` 为空、被同步逻辑跳过，导致 webview 不刷新、必须重开文件的问题；现统一以文本比对决定是否回放，不影响 webview 内编辑、撤销 / 重做与多编辑器同步。`verify-extension.mjs` 新增 `diskReloadUpdate` 回归用例。
+
 ## 0.2.2
 
 ### 新增与改进
