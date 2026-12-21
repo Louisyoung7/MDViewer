@@ -1009,6 +1009,7 @@ deepEq("init.settings", report.init.settings, {
   defaultMode: "source",
   showBlockHandle: false,
   codeLineNumbers: true,
+  darkInvertSvg: true,
   layout: { widthMode: "fixed", width: 720, align: "right" },
 });
 

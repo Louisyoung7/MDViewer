@@ -392,6 +392,63 @@ const CONTENT_STYLE: Record<string, string> = {
   Superscript: "cm-md-sup",
 };
 
+/**
+ * 行内 HTML 格式化标签 -> 语义 class（复用 GFM 上下标等的既有样式）。
+ * Lezer 把 `<sub>…</sub>` 解析成 Paragraph 内两个独立的 HTMLTag 节点，中间文本
+ * 不属于任何节点；GFM 的 `~…~` 才走 Subscript 节点。这里补齐 HTML 标签这一路。
+ */
+const INLINE_HTML_TAG_STYLE: Record<string, string> = {
+  sub: "cm-md-sub",
+  sup: "cm-md-sup",
+};
+
+export interface InlineHtmlTag {
+  name: string;
+  from: number;
+  to: number;
+  closing: boolean;
+  parent: SyntaxNode | null;
+}
+
+/**
+ * 从一段源码里解析出成对的 HTMLTag 节点并配对。
+ * - 大小写不敏感，允许 `< sub >` 这类空格
+ * - 只在同一个父节点内按栈配对（避免跨段落误配），忽略未闭合 / 多余的闭标签
+ * - 非白名单标签（img / a / svg 等）直接跳过
+ */
+export function pairInlineHtmlTags(
+  tags: InlineHtmlTag[],
+  allowed: Record<string, string> = INLINE_HTML_TAG_STYLE,
+): Array<{ open: InlineHtmlTag; close: InlineHtmlTag; cls: string }> {
+  const stacks = new Map<SyntaxNode | null, Map<string, InlineHtmlTag[]>>();
+  const pairs: Array<{ open: InlineHtmlTag; close: InlineHtmlTag; cls: string }> = [];
+  for (const tag of tags) {
+    if (!(tag.name in allowed)) continue;
+    let byName = stacks.get(tag.parent);
+    if (!byName) {
+      byName = new Map();
+      stacks.set(tag.parent, byName);
+    }
+    if (!tag.closing) {
+      const stack = byName.get(tag.name) ?? [];
+      stack.push(tag);
+      byName.set(tag.name, stack);
+    } else {
+      const stack = byName.get(tag.name);
+      const open = stack?.pop();
+      if (open) pairs.push({ open, close: tag, cls: allowed[tag.name] });
+    }
+  }
+  return pairs;
+}
+
+/** 解析 HTMLTag 节点的源码文本 -> 标签信息；非格式化标签返回 null */
+export function parseInlineHtmlTag(raw: string): { name: string; closing: boolean } | null {
+  const m = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>$/.exec(raw.trim());
+  if (!m) return null;
+  return { closing: m[1] === "/", name: m[2].toLowerCase() };
+}
+
 /** 这些语法节点内部的 `$` 不解析为行内公式（代码、URL、HTML） */
 const SKIP_INLINE_MATH = new Set([
   "FencedCode",
@@ -591,6 +648,9 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
     const overlapsMath = (a: number, b: number) => visibleMath.some(([x, y]) => a < y && b > x);
     const insideMath = (a: number, b: number) => visibleMath.some(([x, y]) => a >= x && b <= y);
 
+    // 行内 HTML 格式化标签（<sub>/<sup>）：收集本可见范围内的 HTMLTag 节点
+    const inlineTags: InlineHtmlTag[] = [];
+
     tree.iterate({
       from,
       to,
@@ -607,6 +667,16 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
             MATH_CONTAINER_NODES.has(name) || /^(ATXHeading|SetextHeading)[1-6]$/.test(name);
           if (insideMath(nFrom, nTo)) return false;
           if (!isContainer && !(name in CONTENT_STYLE)) return false;
+        }
+
+        // ---- 行内 HTML 格式化标签：收集 <sub>/<sup> 等，稍后按父节点配对 ----
+        // 只在非公式区收集；HTMLTag 不产生自身 decoration，避免与其他分支重叠。
+        if (name === "HTMLTag") {
+          const parsed = parseInlineHtmlTag(state.sliceDoc(nFrom, nTo));
+          if (parsed) {
+            inlineTags.push({ ...parsed, from: nFrom, to: nTo, parent: ref.node.parent });
+          }
+          return;
         }
 
         // ---- HTML 块：单行独立 <img> 渲染为图片（<svg> 块由 svgField 独立处理）----
@@ -853,6 +923,26 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
         }
       },
     });
+
+    // ---- 行内 HTML 标签配对：隐藏标签字面量 + 给内容加语义样式 ----
+    for (const { open, close, cls } of pairInlineHtmlTags(inlineTags)) {
+      const parent = open.parent;
+      const active = parent ? touches(sel, parent.from, parent.to) : false;
+      const showSource = active;
+      // 标签字面量：非编辑态隐藏，光标进入所在段落则露源码
+      for (const tag of [open, close]) {
+        if (showSource) out.push(mark("cm-md-source").range(tag.from, tag.to));
+        else out.push(hide.range(tag.from, tag.to));
+      }
+      // 中间内容：裁掉公式区间后套用样式；覆盖已有内容样式时以本标签为准
+      const contentFrom = open.to;
+      const contentTo = close.from;
+      if (contentTo > contentFrom) {
+        for (const [a, b] of subtractRanges(contentFrom, contentTo, visibleMath)) {
+          out.push(mark(cls).range(a, b));
+        }
+      }
+    }
   }
 
   // 落地铁树生成的 line class（每类一行一个 decoration）

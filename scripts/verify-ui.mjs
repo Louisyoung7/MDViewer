@@ -1700,6 +1700,64 @@ await page.waitForTimeout(200);
   await variantPage.close();
 }
 
+/* ================= 独立 Web：行内 HTML 标签（<sub>/<sup>）渲染 ================= */
+{
+  const htmlPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  const htmlErrors = [];
+  htmlPage.on("pageerror", (e) => htmlErrors.push("PAGEERROR: " + e.message));
+  htmlPage.on("console", (m) => {
+    if (m.type() === "error") htmlErrors.push("CONSOLE: " + m.text());
+  });
+  await htmlPage.goto(URL, { waitUntil: "networkidle" });
+  const doc = [
+    "# 说明",
+    "",
+    "图中 (a) <sub>矩形特性</sub>；(b) <sup>宽三角形</sup>",
+    "",
+    "水分子 H<sub>2</sub>O，未闭合 <sub>坏标签",
+  ].join("\n");
+  await htmlPage.evaluate((text) => {
+    const v = window.__editor.view;
+    v.dispatch({
+      changes: { from: 0, to: v.state.doc.length, insert: text },
+      selection: { anchor: 0 },
+    });
+  }, doc);
+  await htmlPage.waitForTimeout(350);
+  // 非编辑态：标签字面量应隐藏，内容带语义 class
+  report.inlineHtml = await htmlPage.evaluate(() => {
+    const subSpans = [...document.querySelectorAll(".cm-md-sub")].map((e) => e.textContent);
+    const supSpans = [...document.querySelectorAll(".cm-md-sup")].map((e) => e.textContent);
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("矩形"),
+    );
+    return {
+      subSpans,
+      supSpans,
+      lineText: line?.textContent ?? "",
+      rawTagVisible: (line?.textContent ?? "").includes("<sub>"),
+    };
+  });
+  // 光标进入所在段落：露出源码
+  await htmlPage.evaluate(() => {
+    const v = window.__editor.view;
+    const idx = v.state.doc.toString().indexOf("矩形特性");
+    v.dispatch({ selection: { anchor: idx } });
+  });
+  await htmlPage.waitForTimeout(250);
+  report.inlineHtml.active = await htmlPage.evaluate(() => {
+    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
+      l.textContent.includes("矩形"),
+    );
+    return {
+      rawTagVisible: (line?.textContent ?? "").includes("<sub>"),
+      sourceMark: line?.querySelector(".cm-md-source") !== null,
+    };
+  });
+  report.inlineHtml.errors = htmlErrors;
+  await htmlPage.close();
+}
+
 const { check, eq, deepEq, finish } = createChecks();
 const r = report;
 const allTrue = (obj) => Object.values(obj).every(Boolean);
@@ -2128,6 +2186,31 @@ check(
   r.standaloneMathVariants.errors.length === 0,
   r.standaloneMathVariants.errors.join("\n"),
 );
+
+// 独立 Web：行内 HTML 标签渲染
+check(
+  "行内 sub 标签隐藏且内容带样式",
+  r.inlineHtml.subSpans.includes("矩形特性") &&
+    r.inlineHtml.subSpans.includes("2") &&
+    !r.inlineHtml.rawTagVisible,
+  JSON.stringify(r.inlineHtml),
+);
+check(
+  "行内 sup 标签内容带样式",
+  r.inlineHtml.supSpans.includes("宽三角形"),
+  JSON.stringify(r.inlineHtml.supSpans),
+);
+check(
+  "未闭合 sub 不误渲染为标签",
+  !r.inlineHtml.subSpans.includes("坏标签"),
+  JSON.stringify(r.inlineHtml.subSpans),
+);
+check(
+  "光标进入段落露出行内标签源码",
+  r.inlineHtml.active.rawTagVisible && r.inlineHtml.active.sourceMark,
+  JSON.stringify(r.inlineHtml.active),
+);
+check("行内 HTML 标签渲染无报错", r.inlineHtml.errors.length === 0, r.inlineHtml.errors.join("\n"));
 
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");
