@@ -181,7 +181,7 @@ export function openPreviewWindow(payload: PreviewPayload): void {
   const shadow = graphicHost.attachShadow({ mode: "open" });
   const shadowStyle = document.createElement("style");
   shadowStyle.textContent = `
-:host { display: block; width: 100%; height: 100%; }
+:host { display: block; width: 100%; height: 100%; color: var(--fg); }
 svg, img { display: block; width: 100%; height: 100%; max-width: none; margin: 0; }
 `;
   const graphic = payload.graphic.cloneNode(true) as SVGElement | HTMLImageElement;

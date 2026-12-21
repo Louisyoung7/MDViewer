@@ -9,7 +9,9 @@
  * 4. 样式放进 Shadow DOM，作者 <style> 不会污染编辑器 UI；同时给每个实例的
  *    id 及 url(#id) / href="#id" / aria-labelledby 引用加上唯一前缀，
  *    保证同文档多张内联 SVG 的渐变、clipPath 互不串用；
- * 5. 颜色不强制改写：currentColor 与宿主 CSS 变量可自然继承，作者自带配色保持原样。
+ * 5. 颜色：作者用 currentColor / CSS 变量时自然继承；硬编码的近黑墨水色（如 #1c1c1c）
+ *    会改写为 currentColor 并继承 --fg，避免暗色主题下黑线画在深色背景上不可见；
+ *    彩色、白色、none、url(#id) 等一律保持原样。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { type EditorState, type Range, StateField } from "@codemirror/state";
@@ -229,14 +231,71 @@ export function rewriteSvgIds(root: Element, prefix: string): void {
   visit(root);
 }
 
-/** Shadow DOM 基础布局：尺寸自适应编辑区宽度，不改变作者配色 */
+/** 近黑墨水色判定：亮度低于 0.3，覆盖 #000 / #1c1c1c / #333 / rgb(...) 等常见导出配色 */
+function isDarkInk(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  if (v === "black") return true;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(v);
+  if (hex) {
+    const h = hex[1];
+    const full = h.length === 3 ? h.replace(/./g, (c) => c + c) : h;
+    return isDarkGray(
+      parseInt(full.slice(0, 2), 16),
+      parseInt(full.slice(2, 4), 16),
+      parseInt(full.slice(4, 6), 16),
+    );
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(v);
+  if (rgb) return isDarkGray(Number(rgb[1]), Number(rgb[2]), Number(rgb[3]));
+  return false;
+}
+
+/** 近黑且接近中性灰才算墨水色：纯红等暗彩色虽然亮度低，但不是可被前景色替代的墨水 */
+function isDarkGray(r: number, g: number, b: number): boolean {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max - min <= 24 && (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.3;
+}
+
+/** 可能被硬编码成深色的绘制属性 */
+const INK_ATTRS = new Set([
+  "fill",
+  "stroke",
+  "color",
+  "stop-color",
+  "flood-color",
+  "lighting-color",
+]);
+
+/** 把 SVG 里硬编码的近黑墨水色改写为 currentColor，使其跟随主题前景色 */
+export function adaptSvgInk(root: Element): void {
+  const visit = (el: Element) => {
+    for (const attr of Array.from(el.attributes)) {
+      if (INK_ATTRS.has(attr.name.toLowerCase()) && isDarkInk(attr.value)) {
+        attr.value = "currentColor";
+      }
+    }
+    if (el.localName.toLowerCase() === "style") {
+      const css = el.textContent ?? "";
+      const next = css.replace(
+        /\b(fill|stroke|color|stop-color|flood-color|lighting-color)\s*:\s*([^;}'"]+)/gi,
+        (whole, prop: string, val: string) => (isDarkInk(val) ? `${prop}: currentColor` : whole),
+      );
+      if (next !== css) el.textContent = next;
+    }
+    for (const child of Array.from(el.children)) visit(child);
+  };
+  visit(root);
+}
+
+/** Shadow DOM 基础布局：尺寸自适应编辑区宽度；:host 前景色供改写后的 currentColor 继承 */
 const BASE_SHADOW_CSS = `
-:host { display: block; contain: paint; }
+:host { display: block; contain: paint; color: var(--fg); }
 svg { display: block; max-width: 100%; height: auto; }
 `;
 
 const BASE_INLINE_SHADOW_CSS = `
-:host { display: inline-block; vertical-align: middle; max-width: 100%; contain: paint; }
+:host { display: inline-block; vertical-align: middle; max-width: 100%; contain: paint; color: var(--fg); }
 svg { display: block; max-width: 100%; height: auto; }
 `;
 
@@ -252,6 +311,7 @@ export function renderSvgInto(wrap: HTMLElement, source: string, inline = false)
   }
   const svg = document.importNode(result.element, true) as unknown as SVGSVGElement;
   rewriteSvgIds(svg, nextSvgPrefix());
+  adaptSvgInk(svg);
   const shadow = wrap.shadowRoot ?? wrap.attachShadow({ mode: "open" });
   const base = document.createElement("style");
   base.textContent = inline ? BASE_INLINE_SHADOW_CSS : BASE_SHADOW_CSS;
