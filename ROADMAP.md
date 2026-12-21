@@ -33,6 +33,7 @@
   - [x] 多编辑器同文档：A 编辑 → B 收到 `update`；B 基于新基线编辑 → A 收到 `update`；B 基于过期基线发送 → 被丢弃并回发宿主真值
   - [x] 验收：`verify-extension.mjs` 覆盖串行队列、保存等待队列、失效增量回退、webview 撤销/重做增量、宿主原生撤销回放、多编辑器广播/过期校验，全绿；`verify-vscode-webview.mjs` 新增真实键盘 `Ctrl+Z / Ctrl+Y` 历史隔离用例，全绿
   - 修复（真实宿主冒烟）：VS Code webview 预载会把 Ctrl/Cmd+Z 转发给宿主触发 `CustomEditorInput` 原生撤销，与 CM 撤销并发导致 `applyEdit` 失败、弹「应用编辑失败」；`src/vscode-bridge.ts` 在 document 冒泡阶段拦截撤销/重做键不让其到达 window 预载（输入框保留浏览器原生撤销；按钮/空白处直接作用于 CM），`markdownEditorProvider.ts` 中 `applyEdit` 失败改为静默对齐；测试见 `verify-vscode-webview.mjs` 的 preload 模拟与 `verify-extension.mjs` 的 `applyEditFailure`
+  - 修复（磁盘外部改写不刷新）：VS Code 对「仅 dirty 变化」和「整体重载文档」都会发出 `contentChanges` 为空的事件，原实现据此直接 return，导致 AI 助手等外部程序改写磁盘文件后 webview 收不到 `update`、只能重开文件；改为统一以文本比对决定是否回放，`verify-extension.mjs` 新增 `diskReloadUpdate` 用例（75 项检查全绿）
   - 说明：真实 VS Code 里 webview 内 Ctrl+Z/Ctrl+Y 走 CM 历史并经 WorkspaceEdit 回写（已验证）；宿主菜单 / 快捷键触发的原生撤销走 `update` 回放（已验证）。宿主自身撤销栈按 `WorkspaceEdit` 分组，与 webview 分组粒度不保证一致，属已知设计边界；真实宿主菜单撤销需要用户顺手验证
 
 ---

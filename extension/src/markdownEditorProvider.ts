@@ -95,14 +95,15 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
       post({ type: "dirty", dirty });
     };
 
-    // 外部修改（其他编辑器、撤销/重做命令、文件重载等）→ 下发给 webview；同时同步 dirty 状态
+    // 外部修改（其他编辑器、原生撤销/重做、磁盘文件被改写后的重载）→ 下发给 webview。
+    // VS Code 对「仅 dirty 状态变化」和「整体重载文档」都会发出 contentChanges 为空数组的事件，
+    // 因此不能靠 contentChanges 判断是否要同步：统一用文本比对，文本没变就是回声 / 纯 dirty 事件。
     disposables.push(
       vscode.workspace.onDidChangeTextDocument((event) => {
         if (event.document.uri.toString() !== document.uri.toString()) return;
-        if (event.contentChanges.length > 0) postDirty(!!event.document.isDirty);
-        if (event.contentChanges.length === 0) return;
+        postDirty(!!event.document.isDirty);
         const text = event.document.getText();
-        if (text === session.syncedText) return; // 自己应用编辑的回声
+        if (text === session.syncedText) return; // 自己应用编辑的回声，或仅 dirty 变化
         session.syncedText = text;
         if (session.ready) post({ type: "update", text });
       }),

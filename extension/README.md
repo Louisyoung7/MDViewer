@@ -17,7 +17,7 @@ Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文�
 - **跟随 VS Code**：界面配色实时跟随当前主题（亮色 / 暗色 / 高对比）的 `--vscode-*` 变量；字体、字号、行高、Tab 宽度、折行读取 `editor.*`（含 `[markdown]` 语言覆盖）并热更新。
 - **输入手感**：列表 / 任务 / 引用回车自动续写、空项退出、`Tab` / `Shift+Tab` 缩进、`Ctrl/Cmd+B / I / K`、`Ctrl+S` 保存、`Ctrl+F` 搜索、顶栏格式化工具条。
 - **粘贴 / 拖入图片**：剪贴板截图（`Ctrl+V`）或拖入图片文件自动写入当前 Markdown 同级目录下的 `assets/`（可用 `mdviewer.imageSaveDir` 改名，留空则保存到同目录），自动生成时间戳+哈希不冲突文件名并插入 Markdown 图片引用（`![]` + 相对路径）；独立 Web 模式退化为 Blob 地址并提示仅本次会话有效。
-- **同步与安全**：webview 增量编辑 → `WorkspaceEdit` 串行应用；外部修改（原生撤销、文件重载、其他编辑器）以最小差异回放且不进入撤销历史；支持同一文档多编辑器并排；外链仅允许 `http(s)` / `mailto`。
+- **同步与安全**：webview 增量编辑 → `WorkspaceEdit` 串行应用；外部修改（原生撤销、文件重载、其他编辑器、磁盘外部改写）以最小差异回放且不进入撤销历史；支持同一文档多编辑器并排；外链仅允许 `http(s)` / `mailto`。
 
 ## 使用
 

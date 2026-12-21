@@ -492,6 +492,21 @@ report.externalUpdate = {
   dirtyLast: webview.posted.filter((m) => m.type === "dirty").at(-1)?.dirty,
 };
 
+/* ---------- 磁盘文件被外部改写 → VS Code 重载（contentChanges 为空）也下发 update ---------- */
+const updatesBeforeDiskReload = webview.posted.filter((m) => m.type === "update").length;
+doc.text = "标题\n\n**正文**\n磁盘外部改写\n";
+doc.isDirty = false;
+for (const cb of [...state.listeners.change]) {
+  cb({ document: doc, contentChanges: [] });
+}
+await tick();
+report.diskReloadUpdate = {
+  lastUpdate: webview.posted.filter((m) => m.type === "update").at(-1)?.text,
+  matches: webview.posted.filter((m) => m.type === "update").at(-1)?.text === doc.text,
+  newUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeDiskReload,
+  dirtyLast: webview.posted.filter((m) => m.type === "dirty").at(-1)?.dirty,
+};
+
 /* ---------- 不同步保护：丢弃增量，回发宿主真值 ---------- */
 doc.text = "宿主被别人改了";
 webview.emit({ type: "edit", changes: [{ from: 0, to: 0, insert: "Z" }], text: "Z宿主被别人改了" });
@@ -1031,6 +1046,17 @@ check(
   report.externalUpdate.matches &&
     report.externalUpdate.newUpdates === 1 &&
     report.externalUpdate.dirtyLast === true,
+);
+eq(
+  "diskReloadUpdate.lastUpdate",
+  report.diskReloadUpdate.lastUpdate,
+  "标题\n\n**正文**\n磁盘外部改写\n",
+);
+check(
+  "磁盘重载（contentChanges 为空）下发 update 且同步 dirty",
+  report.diskReloadUpdate.matches &&
+    report.diskReloadUpdate.newUpdates === 1 &&
+    report.diskReloadUpdate.dirtyLast === false,
 );
 check("desync 丢弃增量并回发宿主真值", report.desync.docUnchanged && report.desync.resyncSent);
 eq("afterResyncEdit", report.afterResyncEdit, "Z宿主被别人改了");
