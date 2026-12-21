@@ -52,6 +52,7 @@ export function readEditorSettings(document: vscode.TextDocument): EditorSetting
     defaultMode: (defaultMode === "source" ? "source" : "live") satisfies EditorViewMode,
     showBlockHandle: mdConfig.get<boolean>("showBlockHandle", true),
     codeLineNumbers: codeLineNumbers === true,
+    darkInvertSvg: mdConfig.get<boolean>("darkInvertSvg", true) !== false,
     layout: {
       widthMode: (widthMode === "fixed" ? "fixed" : "auto") satisfies EditorWidthMode,
       width: Math.min(2000, Math.max(360, Math.round(Number.isFinite(widthRaw) ? widthRaw : 860))),

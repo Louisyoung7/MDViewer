@@ -44,6 +44,7 @@ describe("readEditorSettings", () => {
       defaultMode: "live",
       showBlockHandle: true,
       codeLineNumbers: false,
+      darkInvertSvg: true,
       layout: { widthMode: "auto", width: 860, align: "center" },
     });
   });
@@ -75,6 +76,7 @@ describe("readEditorSettings", () => {
       defaultMode: "source",
       showBlockHandle: false,
       codeLineNumbers: true,
+      darkInvertSvg: true,
       layout: { widthMode: "fixed", width: 2000, align: "right" },
     });
   });
@@ -97,6 +99,13 @@ describe("readEditorSettings", () => {
     // 超过上限钳制到 150px
     mocks.values.editor = { fontSize: 13, lineHeight: 999 };
     expect(readEditorSettings(document).typography.lineHeight).toBe(150);
+  });
+
+  it("darkInvertSvg 可关闭，默认开启", () => {
+    mocks.values.mdviewer = { darkInvertSvg: false };
+    expect(readEditorSettings(document).darkInvertSvg).toBe(false);
+    mocks.values.mdviewer = {};
+    expect(readEditorSettings(document).darkInvertSvg).toBe(true);
   });
 
   it("非法枚举与 NaN 数值回退到默认", () => {

@@ -148,6 +148,11 @@
           "type": "boolean",
           "default": false,
           "description": "代码块是否默认显示行号；单个代码块可在围栏语言后写 linenos / nolinenos 覆盖，也可通过代码块右下角语言标签菜单切换"
+        },
+        "mdviewer.darkInvertSvg": {
+          "type": "boolean",
+          "default": true,
+          "description": "暗色主题下反转引用的 SVG 图片（黑线白底图在深色背景上不可见时有用）；与本编辑器内嵌绘制的 SVG 无关，后者自动适配主题色彩"
         }
       }
     }

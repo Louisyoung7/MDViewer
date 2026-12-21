@@ -959,6 +959,7 @@ deepEq("manifest.configKeys", report.manifest.configKeys, [
   "mdviewer.editorAlign",
   "mdviewer.imageSaveDir",
   "mdviewer.codeLineNumbers",
+  "mdviewer.darkInvertSvg",
 ]);
 deepEq("manifest.explorerMenu", report.manifest.explorerMenu, ["mdviewer.openWith"]);
 deepEq("manifest.editorTitleMenu", report.manifest.editorTitleMenu, [

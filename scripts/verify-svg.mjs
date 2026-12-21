@@ -76,7 +76,46 @@ const luma = (rgb) => {
   return (+m[1] * 0.299 + +m[2] * 0.587 + +m[3] * 0.114) / 255;
 };
 
-const report = { dark, light, darkLuma: luma(dark.stroke), lightLuma: luma(light.stroke) };
+// --- 引用 SVG 图片：<img src="*.svg"> 无法改内部色，靠 body class + CSS 滤镜反转 ---
+const dataSvg =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><rect width="200" height="80" fill="white"/><line x1="10" y1="10" x2="190" y2="70" stroke="#1c1c1c" stroke-width="3"/></svg>',
+  );
+await page.evaluate((src) => {
+  const v = window.__editor.view;
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: `![测试图](${src})` },
+    selection: { anchor: 0 },
+  });
+}, dataSvg);
+await page.waitForTimeout(300);
+
+const readRefImage = () =>
+  page.evaluate(() => {
+    const img = document.querySelector("img.cm-md-image");
+    return {
+      hasSvgClass: img?.classList.contains("cm-md-image-svg") ?? false,
+      filter: img ? getComputedStyle(img).filter : "",
+      bodyInvert: document.documentElement.getAttribute("data-svg-invert") === "on",
+    };
+  });
+
+// 当前是 light（前面切过）；切回 dark 再读
+await page.emulateMedia({ colorScheme: "dark" });
+await page.waitForTimeout(250);
+const refDark = await readRefImage();
+await page.emulateMedia({ colorScheme: "light" });
+await page.waitForTimeout(250);
+const refLight = await readRefImage();
+
+const report = {
+  dark,
+  light,
+  darkLuma: luma(dark.stroke),
+  lightLuma: luma(light.stroke),
+  refImage: { refDark, refLight },
+};
 const { check, finish } = createChecks();
 
 check("无页面错误", errors.length === 0, errors.join("\n"));
@@ -89,6 +128,17 @@ check(
 );
 check("亮色主题下线条为深色", report.lightLuma < 0.3, JSON.stringify(light));
 check("主题切换后颜色跟随 -fg 变化", dark.stroke !== light.stroke);
+check("引用 SVG 图片带反转标记 class", refDark.hasSvgClass && refLight.hasSvgClass);
+check(
+  "暗色主题下引用 SVG 图片应用反转滤镜",
+  refDark.bodyInvert && refDark.filter.includes("invert"),
+  JSON.stringify(refDark),
+);
+check(
+  "亮色主题下引用 SVG 图片不反转",
+  !refLight.bodyInvert && refLight.filter === "none",
+  JSON.stringify(refLight),
+);
 
 console.log(JSON.stringify(report, null, 2));
 console.log("\n=== ERRORS ===");

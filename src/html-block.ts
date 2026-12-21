@@ -331,6 +331,10 @@ function decorateHtmlContent(root: HTMLElement, host: EditorHost): void {
     img.setAttribute("loading", "lazy");
     img.setAttribute("decoding", "async");
     img.classList.add("cm-md-html-img");
+    // 与 Markdown 引用图片一致：SVG 图片在暗色主题下由 CSS 滤镜反转
+    if (/\.svg(?:[?#]|$)/i.test(resolved) || /^data:image\/svg\+xml/i.test(resolved)) {
+      img.classList.add("cm-md-image-svg");
+    }
   }
   for (const a of Array.from(root.querySelectorAll("a"))) {
     const href = (a.getAttribute("href") ?? "").trim();

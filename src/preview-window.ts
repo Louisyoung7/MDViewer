@@ -183,6 +183,7 @@ export function openPreviewWindow(payload: PreviewPayload): void {
   shadowStyle.textContent = `
 :host { display: block; width: 100%; height: 100%; color: var(--fg); }
 svg, img { display: block; width: 100%; height: 100%; max-width: none; margin: 0; }
+img.cm-md-image-svg { filter: var(--svg-invert, none); }
 `;
   const graphic = payload.graphic.cloneNode(true) as SVGElement | HTMLImageElement;
   if (graphic instanceof SVGElement) {

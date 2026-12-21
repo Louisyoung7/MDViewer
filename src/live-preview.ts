@@ -182,7 +182,9 @@ class ImageWidget extends WidgetType {
     const wrap = document.createElement("span");
     wrap.className = this.below ? "cm-md-image-wrap cm-md-image-below" : "cm-md-image-wrap";
     const img = document.createElement("img");
-    img.className = "cm-md-image";
+    // 引用的 SVG 走 <img> 加载，浏览器视为独立文档，父页面无法改写其内部颜色；
+    // 打标记后由暗色主题 CSS 滤镜反转，解决黑线白底图在暗色背景不可见的问题。
+    img.className = isSvgImageSource(this.src) ? "cm-md-image cm-md-image-svg" : "cm-md-image";
     img.src = this.src;
     img.alt = this.alt;
     img.loading = "lazy";
@@ -198,6 +200,7 @@ class ImageWidget extends WidgetType {
           const width = img.naturalWidth || Math.round(rect.width) || 600;
           const height = img.naturalHeight || Math.round(rect.height) || 400;
           const clone = document.createElement("img");
+          clone.className = "cm-md-image-svg";
           clone.src = this.src;
           clone.alt = this.alt;
           return {

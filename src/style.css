@@ -929,6 +929,22 @@ body.resizing-outline .block-handle {
 .cm-md-mermaid-block {
   position: relative;
 }
+/*
+ * 引用的 SVG 图片（<img src="*.svg">）由浏览器当作独立文档渲染，父页面无法改写内部颜色。
+ * 暗色主题下黑线白底图会融进深色背景，这里整体反转让线条可见；
+ * hue-rotate 抵消 invert 对彩色的影响，尽量保住原色相。
+ * 由 html[data-svg-invert="on"] 控制（脚本按主题 + mdviewer.darkInvertSvg 设置切换），
+ * 用 CSS 变量传递以便放大预览窗口的 Shadow DOM 继承到同一开关。
+ */
+:root {
+  --svg-invert: none;
+}
+html[data-svg-invert="on"] {
+  --svg-invert: invert(1) hue-rotate(180deg);
+}
+.cm-md-image-svg {
+  filter: var(--svg-invert);
+}
 .cm-md-preview-btn {
   position: absolute;
   top: 8px;

@@ -24,6 +24,7 @@ import {
 } from "./page-zoom";
 import type { EditorSettings } from "./protocol";
 import { SAMPLE, stressDoc } from "./sample";
+import { syncSvgInvert, watchSvgInvertTheme } from "./svg-invert";
 import { commitActiveTableCell, configureTableCommands, openTableMenu } from "./table";
 import { createVsCodeHost, getVsCodeApi, VsCodeBridge } from "./vscode-bridge";
 
@@ -70,6 +71,8 @@ let currentFileName = "未命名.md";
 let hostSettings: EditorSettings | null = null;
 let showBlockHandle = true;
 let hasPersistedEditorLayout = false;
+/** 暗色主题下是否反转引用的 SVG 图片（独立 Web 无宿主设置时默认开启） */
+let darkInvertSvg = true;
 
 function showToast(message: string) {
   toast.textContent = message;
@@ -220,6 +223,8 @@ function applyHostSettings(settings: EditorSettings, initial: boolean) {
   editor.setCodeBlockSettings({ lineNumbers: settings.codeLineNumbers === true });
   showBlockHandle = settings.showBlockHandle;
   if (!showBlockHandle) handle.hidden = true;
+  darkInvertSvg = settings.darkInvertSvg !== false;
+  syncSvgInvert(darkInvertSvg);
   if (initial && !hasPersistedEditorLayout) {
     setEditorLayout({ ...settings.layout }, false);
   }
@@ -228,6 +233,10 @@ function applyHostSettings(settings: EditorSettings, initial: boolean) {
 /* ---------------- 初始化 ---------------- */
 updateStat();
 refreshOutline();
+// 独立 Web 模式没有宿主下发设置，这里按默认开启同步一次；VS Code 模式随后由 applyHostSettings 覆盖
+syncSvgInvert(darkInvertSvg);
+// 主题切换（VS Code 换主题 / 系统换明暗）时重新判定反转状态
+watchSvgInvertTheme(() => darkInvertSvg);
 
 if (vscodeApi && vscodeHost) {
   const api = vscodeApi;
