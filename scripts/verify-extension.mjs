@@ -64,6 +64,12 @@ class TabInputCustom {
     this.uri = uri;
   }
 }
+class RelativePattern {
+  constructor(base, pattern) {
+    this.base = base;
+    this.pattern = pattern;
+  }
+}
 const ViewColumn = {
   Active: -1,
   Beside: -2,
@@ -120,6 +126,8 @@ function makeConfig(section) {
 
 const state = {
   listeners: { change: [], tabs: [], config: [], save: [] },
+  watchers: [],
+  diskFiles: new Map(),
   registered: null,
   written: [],
   opened: [],
@@ -184,6 +192,38 @@ const workspace = {
       },
     };
   },
+  createFileSystemWatcher(pattern) {
+    const watcher = {
+      pattern,
+      disposed: false,
+      changeCbs: [],
+      createCbs: [],
+      onDidChange(cb) {
+        watcher.changeCbs.push(cb);
+        return {
+          dispose() {
+            watcher.changeCbs = watcher.changeCbs.filter((f) => f !== cb);
+          },
+        };
+      },
+      onDidCreate(cb) {
+        watcher.createCbs.push(cb);
+        return {
+          dispose() {
+            watcher.createCbs = watcher.createCbs.filter((f) => f !== cb);
+          },
+        };
+      },
+      onDidDelete() {
+        return { dispose() {} };
+      },
+      dispose() {
+        watcher.disposed = true;
+      },
+    };
+    state.watchers.push(watcher);
+    return watcher;
+  },
   // 模拟真实宿主：applyEdit 是异步落盘（有延迟），用来暴露快速连续编辑的竞态
   async applyEdit(edit) {
     await tick(12);
@@ -230,6 +270,10 @@ const workspace = {
       if (state.existingPaths.has(uri.fsPath)) return { type: 1 };
       throw new Error("FileNotFound");
     },
+    async readFile(uri) {
+      if (!state.diskFiles.has(uri.fsPath)) throw new Error("FileNotFound");
+      return Buffer.from(state.diskFiles.get(uri.fsPath), "utf8");
+    },
   },
 };
 
@@ -237,6 +281,7 @@ const vscode = {
   Uri,
   Position,
   Range,
+  RelativePattern,
   WorkspaceEdit,
   TabInputCustom,
   ViewColumn,
@@ -506,6 +551,40 @@ report.diskReloadUpdate = {
   newUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeDiskReload,
   dirtyLast: webview.posted.filter((m) => m.type === "dirty").at(-1)?.dirty,
 };
+
+/* ---------- 磁盘外部改写但没有文档事件（AI 助手直接写盘）→ 文件监听兜底对齐 ---------- */
+{
+  const diskText = "标题\n\n**正文**\nAI 外部改写\n";
+  state.diskFiles.set(doc.uri.fsPath, diskText);
+  const savesBeforeWatcher = doc.saveCalls;
+  const updatesBeforeWatcher = webview.posted.filter((m) => m.type === "update").length;
+  for (const w of state.watchers) {
+    if (w.disposed) continue;
+    for (const cb of [...w.changeCbs]) cb(doc.uri);
+  }
+  await tick(160);
+  report.watcherReconcile = {
+    docText: doc.text,
+    matchesDisk: doc.text === diskText,
+    dirtyAfter: doc.isDirty,
+    saveDelta: doc.saveCalls - savesBeforeWatcher,
+    lastUpdate: webview.posted.filter((m) => m.type === "update").at(-1)?.text,
+    newUpdates: webview.posted.filter((m) => m.type === "update").length - updatesBeforeWatcher,
+  };
+
+  // 文档有未保存修改时不覆盖（保持冲突语义）
+  doc.isDirty = true;
+  const dirtyText = doc.text;
+  state.diskFiles.set(doc.uri.fsPath, "标题\n\n磁盘又被改写\n");
+  for (const w of state.watchers) {
+    if (w.disposed) continue;
+    for (const cb of [...w.changeCbs]) cb(doc.uri);
+  }
+  await tick(160);
+  report.watcherReconcile.dirtyGuardKept = doc.text === dirtyText;
+  doc.isDirty = false;
+  state.diskFiles.set(doc.uri.fsPath, dirtyText);
+}
 
 /* ---------- 不同步保护：丢弃增量，回发宿主真值 ---------- */
 doc.text = "宿主被别人改了";
@@ -1058,6 +1137,19 @@ check(
     report.diskReloadUpdate.newUpdates === 1 &&
     report.diskReloadUpdate.dirtyLast === false,
 );
+eq(
+  "watcherReconcile.lastUpdate",
+  report.watcherReconcile.lastUpdate,
+  "标题\n\n**正文**\nAI 外部改写\n",
+);
+check(
+  "文件监听兜底：无文档事件也把磁盘内容对齐进文档与预览",
+  report.watcherReconcile.matchesDisk &&
+    report.watcherReconcile.dirtyAfter === false &&
+    report.watcherReconcile.saveDelta === 1 &&
+    report.watcherReconcile.newUpdates === 1,
+);
+check("文件监听兜底：文档 dirty 时不覆盖", report.watcherReconcile.dirtyGuardKept === true);
 check("desync 丢弃增量并回发宿主真值", report.desync.docUnchanged && report.desync.resyncSent);
 eq("afterResyncEdit", report.afterResyncEdit, "Z宿主被别人改了");
 check(

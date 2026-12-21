@@ -116,6 +116,70 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
       }),
     );
 
+    // 磁盘外部改写兜底：AI 助手等程序直接写盘后，VS Code 不一定重载文本文档
+    // （也就不会触发 onDidChangeTextDocument）。直接监听文件本身，把磁盘内容对齐进文档与预览。
+    if (document.uri.scheme === "file") {
+      let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+      let reconciling = false;
+      const reconcileFromDisk = async (): Promise<void> => {
+        if (session.disposed || reconciling) return;
+        reconciling = true;
+        try {
+          let bytes: Uint8Array;
+          try {
+            bytes = await vscode.workspace.fs.readFile(document.uri);
+          } catch {
+            return; // 文件被删除 / 不可读：交给 VS Code 的删除与冲突流程
+          }
+          if (session.disposed) return;
+          const diskText = Buffer.from(bytes).toString("utf8");
+          const current = document.getText();
+          if (diskText === current) {
+            // 文档模型已是最新，只补发 webview 可能漏掉的更新
+            if (session.syncedText !== current) {
+              session.syncedText = current;
+              if (session.ready) post({ type: "update", text: current });
+            }
+            return;
+          }
+          if (document.isDirty) return; // 文档里有未保存修改：保持 VS Code 的冲突语义
+          const edit = new vscode.WorkspaceEdit();
+          edit.replace(
+            document.uri,
+            new vscode.Range(document.positionAt(0), document.positionAt(current.length)),
+            diskText,
+          );
+          const ok = await vscode.workspace.applyEdit(edit);
+          if (!ok || session.disposed) return;
+          // 整篇替换让文档进入 dirty 态；内容与磁盘一致，保存一次只清脏标记
+          if (document.isDirty) await document.save();
+        } catch {
+          // 读写竞态：忽略本次，等待下一次文件事件再对齐
+        } finally {
+          reconciling = false;
+        }
+      };
+      const scheduleReconcile = (): void => {
+        if (reconcileTimer) clearTimeout(reconcileTimer);
+        reconcileTimer = setTimeout(() => {
+          reconcileTimer = undefined;
+          void reconcileFromDisk();
+        }, 60);
+      };
+      const fsPath = document.uri.fsPath;
+      const watcher = vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(vscode.Uri.file(path.dirname(fsPath)), path.basename(fsPath)),
+      );
+      disposables.push(watcher);
+      disposables.push(watcher.onDidChange(scheduleReconcile));
+      disposables.push(watcher.onDidCreate(scheduleReconcile));
+      disposables.push({
+        dispose() {
+          if (reconcileTimer) clearTimeout(reconcileTimer);
+        },
+      });
+    }
+
     // 编辑器排版 / 扩展配置变更 → 实时下发给 webview（主题颜色由 VS Code 直接注入 CSS 变量，无需消息）
     disposables.push(
       vscode.workspace.onDidChangeConfiguration((event) => {
