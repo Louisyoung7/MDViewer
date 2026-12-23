@@ -30,7 +30,6 @@ export interface EditorSettings {
   typography: EditorTypography;
   /** 新文档默认视图模式；已有持久化状态时以持久化状态为准 */
   defaultMode: EditorViewMode;
-  showBlockHandle: boolean;
   /** 代码块是否默认显示行号（围栏 meta 的 linenos / nolinenos 可逐块覆盖） */
   codeLineNumbers: boolean;
   /** 暗色主题下是否反转引用的 SVG 图片（黑线白底图在暗色背景不可见时有用） */

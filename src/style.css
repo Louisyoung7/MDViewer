@@ -556,9 +556,6 @@ body.resizing-outline {
 body.resizing-outline .cm-editor {
   pointer-events: none;
 }
-body.resizing-outline .block-handle {
-  display: none !important;
-}
 
 .outline-tools {
   flex-shrink: 0;
@@ -855,58 +852,6 @@ body.resizing-outline .block-handle {
   color: var(--accent);
   font-size: 14px;
   pointer-events: none;
-}
-
-/* 段落左侧悬浮块手柄：+ 与拖拽点 */
-.block-handle {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 0;
-  height: 22px;
-  user-select: none;
-  will-change: transform;
-}
-.block-handle[hidden] {
-  display: none;
-}
-.block-handle button {
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--icon-dim);
-  cursor: pointer;
-}
-.block-handle button:hover {
-  background: var(--panel-hover);
-  color: var(--fg-strong);
-}
-.block-handle svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.block-handle .grip {
-  cursor: grab;
-}
-.block-handle .grip svg {
-  width: 12px;
-  height: 12px;
-  fill: currentColor;
-  stroke: none;
 }
 
 /* hidden 属性始终优先于组件自身的 display（如 .icon-btn 的 inline-flex） */

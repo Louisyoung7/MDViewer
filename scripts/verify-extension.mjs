@@ -7,7 +7,7 @@ import { createChecks } from "./lib/harness.mjs";
  * 扩展宿主侧验证：用 mock 的 `vscode` 模块加载构建产物 extension/dist/extension.js，
  * 走一遍 CustomTextEditorProvider 的完整消息协议（ready/init、增量编辑、防回声、
  * 外部修改下发、保存、外链白名单、剪贴板、导出、dirty、dispose）以及 HTML 改写。
- * 另外覆盖：宿主设置（主题排版 / 默认模式 / 块手柄 / 默认布局）与热更新、命令注册与执行、
+ * 另外覆盖：宿主设置（主题排版 / 默认模式 / 默认布局）与热更新、命令注册与执行、
  * 编辑串行队列、失效增量回退、保存等待队列、多编辑器同文档广播、撤销/重做增量回放。
  */
 const require = createRequire(import.meta.url);
@@ -152,7 +152,6 @@ const state = {
     "editor.tabSize": 2,
     "editor.wordWrap": "off",
     "mdviewer.defaultMode": "source",
-    "mdviewer.showBlockHandle": false,
     "mdviewer.defaultWidthMode": "fixed",
     "mdviewer.editorWidth": 720,
     "mdviewer.editorAlign": "right",
@@ -749,7 +748,6 @@ report.nativeUndo = {
 state.settings["editor.fontSize"] = 20;
 state.settings["editor.wordWrap"] = "on";
 state.settings["editor.lineHeight"] = 28;
-state.settings["mdviewer.showBlockHandle"] = true;
 fireConfigChange("editor.fontSize");
 await tick();
 const settingsAfterEditor = webview.posted.filter((m) => m.type === "settings").at(-1)?.settings;
@@ -757,7 +755,6 @@ report.settingsHotUpdate = {
   fontSize: settingsAfterEditor?.typography.fontSize,
   wordWrap: settingsAfterEditor?.typography.wordWrap,
   lineHeight: settingsAfterEditor?.typography.lineHeight,
-  showBlockHandle: settingsAfterEditor?.showBlockHandle,
   defaultModeUnchanged: settingsAfterEditor?.defaultMode,
 };
 
@@ -1047,7 +1044,6 @@ deepEq("manifest.commands", report.manifest.commands, [
 ]);
 deepEq("manifest.configKeys", report.manifest.configKeys, [
   "mdviewer.defaultMode",
-  "mdviewer.showBlockHandle",
   "mdviewer.defaultWidthMode",
   "mdviewer.editorWidth",
   "mdviewer.editorAlign",
@@ -1101,7 +1097,6 @@ deepEq("init.settings", report.init.settings, {
     wordWrap: false,
   },
   defaultMode: "source",
-  showBlockHandle: false,
   codeLineNumbers: true,
   darkInvertSvg: true,
   layout: { widthMode: "fixed", width: 720, align: "right" },
@@ -1201,11 +1196,10 @@ check(
 
 // 设置热更新与 dirty
 check(
-  "settingsHotUpdate 排版与块手柄热更新",
+  "settingsHotUpdate 排版热更新",
   report.settingsHotUpdate.fontSize === 20 &&
     report.settingsHotUpdate.wordWrap === true &&
-    report.settingsHotUpdate.lineHeight === 28 &&
-    report.settingsHotUpdate.showBlockHandle === true,
+    report.settingsHotUpdate.lineHeight === 28,
 );
 check(
   "settingsHotUpdate 不改变已打开文档模式",

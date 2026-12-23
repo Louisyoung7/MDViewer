@@ -42,7 +42,6 @@ describe("readEditorSettings", () => {
         wordWrap: false,
       },
       defaultMode: "live",
-      showBlockHandle: true,
       codeLineNumbers: false,
       darkInvertSvg: true,
       layout: { widthMode: "auto", width: 860, align: "center" },
@@ -62,7 +61,6 @@ describe("readEditorSettings", () => {
       defaultWidthMode: "fixed",
       editorWidth: 99999,
       editorAlign: "right",
-      showBlockHandle: false,
       codeLineNumbers: true,
     };
     expect(readEditorSettings(document)).toEqual({
@@ -74,7 +72,6 @@ describe("readEditorSettings", () => {
         wordWrap: true,
       },
       defaultMode: "source",
-      showBlockHandle: false,
       codeLineNumbers: true,
       darkInvertSvg: true,
       layout: { widthMode: "fixed", width: 2000, align: "right" },

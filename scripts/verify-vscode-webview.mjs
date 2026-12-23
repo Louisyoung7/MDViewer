@@ -14,7 +14,6 @@ const browser = await chromium.launch({ headless: true });
 const defaultSettings = {
   typography: { fontFamily: "", fontSize: 14, lineHeight: 0, tabSize: 4, wordWrap: true },
   defaultMode: "live",
-  showBlockHandle: true,
   codeLineNumbers: false,
   layout: { widthMode: "auto", width: 860, align: "center" },
 };
@@ -582,7 +581,6 @@ const report = {};
       wordWrap: true,
     },
     defaultMode: "source",
-    showBlockHandle: false,
     layout: { widthMode: "fixed", width: 700, align: "left" },
   });
   await page.evaluate(
@@ -590,7 +588,7 @@ const report = {};
       window.postMessage(
         {
           type: "init",
-          text: "# 标题\n\n正文段落用于悬停手柄\n",
+          text: "# 标题\n\n正文段落用于默认设置检查\n",
           fileName: "默认.md",
           resourceBase: location.origin + "/",
           resourceRoot: location.origin + "/",
@@ -619,39 +617,24 @@ const report = {};
         gapRight: Math.round(wrapRect.right - contentRect.right),
         fontFamilyVar: document.documentElement.style.getPropertyValue("--md-font-family"),
         tabSizeVar: document.documentElement.style.getPropertyValue("--md-tab-size"),
-        handleHidden: document.getElementById("block-handle").hidden,
+        blockHandleRemoved:
+          !document.getElementById("block-handle") && !document.getElementById("bh-add"),
       };
     });
 
-  const paragraphPoint = await page.evaluate(() => {
-    const line = [...document.querySelectorAll(".cm-line")].find((l) =>
-      l.textContent.includes("正文段落"),
-    );
-    const r = line.getBoundingClientRect();
-    return { x: r.left + 40, y: r.top + r.height / 2 };
-  });
-  await page.mouse.move(paragraphPoint.x, paragraphPoint.y);
-  await page.waitForTimeout(120);
-  const handleWhenDisabled = await page.evaluate(
-    () => document.getElementById("block-handle").hidden,
-  );
-
   const beforeHot = await readState();
 
-  // 宿主热更新：打开块手柄、改默认模式为 live（不应改变当前正在编辑的 source 模式）
+  // 宿主热更新：改默认模式为 live（不应改变当前正在编辑的 source 模式）
   await page.evaluate(
     (settings) => window.postMessage({ type: "settings", settings }, "*"),
-    withSettings({ ...hostDefaults, defaultMode: "live", showBlockHandle: true }),
+    withSettings({ ...hostDefaults, defaultMode: "live" }),
   );
-  await page.waitForTimeout(120);
-  await page.mouse.move(paragraphPoint.x + 2, paragraphPoint.y + 1);
   await page.waitForTimeout(120);
   const afterHot = await readState();
 
   report.hostDefaults = {
     beforeHot,
-    handleWhenDisabled,
-    handleVisibleAfterEnable: !afterHot.handleHidden,
+    blockHandleRemoved: beforeHot.blockHandleRemoved,
     modeStaysSource: afterHot.mode === "source",
     errors,
   };
@@ -3469,7 +3452,7 @@ check(
   JSON.stringify(r.webviewHistory),
 );
 check(
-  "宿主默认设置与块手柄开关",
+  "宿主默认设置与热更新",
   r.hostDefaults.beforeHot.mode === "source" &&
     r.hostDefaults.beforeHot.sourceActive &&
     !r.hostDefaults.beforeHot.liveActive &&
@@ -3480,9 +3463,7 @@ check(
     r.hostDefaults.beforeHot.gapRight === 372 &&
     r.hostDefaults.beforeHot.fontFamilyVar === "'Mock Mono', monospace" &&
     r.hostDefaults.beforeHot.tabSizeVar === "2" &&
-    r.hostDefaults.beforeHot.handleHidden &&
-    r.hostDefaults.handleWhenDisabled &&
-    r.hostDefaults.handleVisibleAfterEnable &&
+    r.hostDefaults.blockHandleRemoved &&
     r.hostDefaults.modeStaysSource &&
     r.hostDefaults.errors.length === 0,
   JSON.stringify(r.hostDefaults),

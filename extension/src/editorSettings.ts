@@ -50,7 +50,6 @@ export function readEditorSettings(document: vscode.TextDocument): EditorSetting
       wordWrap: wordWrap !== "off",
     },
     defaultMode: (defaultMode === "source" ? "source" : "live") satisfies EditorViewMode,
-    showBlockHandle: mdConfig.get<boolean>("showBlockHandle", true),
     codeLineNumbers: codeLineNumbers === true,
     darkInvertSvg: mdConfig.get<boolean>("darkInvertSvg", true) !== false,
     layout: {

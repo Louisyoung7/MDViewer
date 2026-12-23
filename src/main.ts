@@ -38,8 +38,6 @@ const outlineSearchClear = document.getElementById("outline-search-clear")!;
 const outlineToggleAllBtn = document.getElementById("outline-toggle-all")!;
 const mainEl = document.querySelector<HTMLElement>(".main")!;
 const statEl = document.getElementById("stat")!;
-const handle = document.getElementById("block-handle")!;
-const bhAdd = document.getElementById("bh-add")!;
 const settingsBtn = document.getElementById("btn-settings")!;
 const settingsMenu = document.getElementById("settings-menu")!;
 const modeLive = document.getElementById("mode-live")!;
@@ -67,9 +65,8 @@ let toastTimer: number | undefined;
 let bridge: VsCodeBridge | null = null;
 let fileManager: FileManager | undefined;
 let currentFileName = "未命名.md";
-/** VS Code 宿主下发的设置（排版、默认模式、块手柄、默认宽度/对齐） */
+/** VS Code 宿主下发的设置（排版、默认模式、默认宽度/对齐） */
 let hostSettings: EditorSettings | null = null;
-let showBlockHandle = true;
 let hasPersistedEditorLayout = false;
 /** 暗色主题下是否反转引用的 SVG 图片（独立 Web 无宿主设置时默认开启） */
 let darkInvertSvg = true;
@@ -216,13 +213,11 @@ function exportCurrent() {
   else bridge?.exportMarkdown(text, currentFileName);
 }
 
-/** 宿主设置应用：排版与块手柄实时生效；默认模式 / 默认布局只在首次且无持久化状态时套用 */
+/** 宿主设置应用：排版实时生效；默认模式 / 默认布局只在首次且无持久化状态时套用 */
 function applyHostSettings(settings: EditorSettings, initial: boolean) {
   hostSettings = settings;
   editor.setTypography(settings.typography);
   editor.setCodeBlockSettings({ lineNumbers: settings.codeLineNumbers === true });
-  showBlockHandle = settings.showBlockHandle;
-  if (!showBlockHandle) handle.hidden = true;
   darkInvertSvg = settings.darkInvertSvg !== false;
   syncSvgInvert(darkInvertSvg);
   if (initial && !hasPersistedEditorLayout) {
@@ -818,48 +813,6 @@ settingsMenu.addEventListener("click", (e) => {
     showToast("已生成压力测试文档");
   }
   if (b.dataset.menu === "export") exportCurrent();
-});
-
-/* ---------------- 段落左侧悬浮手柄（+ / 拖拽点） ---------------- */
-let hoverLine: { from: number; to: number } | null = null;
-
-editorWrap.addEventListener("mousemove", (e) => {
-  if (!showBlockHandle) return;
-  const target = e.target as HTMLElement;
-  if (target.closest(".block-handle")) return;
-  const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-  if (pos == null) {
-    handle.hidden = true;
-    return;
-  }
-  const line = view.state.doc.lineAt(pos);
-  const coords = view.coordsAtPos(line.from);
-  if (!coords) {
-    handle.hidden = true;
-    return;
-  }
-  const wrapRect = editorWrap.getBoundingClientRect();
-  const top = coords.top - wrapRect.top + (coords.bottom - coords.top) / 2 - 11;
-  const left = Math.max(4, coords.left - wrapRect.left - 50);
-  handle.style.transform = `translate(${left}px, ${top}px)`;
-  handle.hidden = false;
-  hoverLine = { from: line.from, to: line.to };
-});
-
-editorWrap.addEventListener("mouseleave", () => {
-  handle.hidden = true;
-});
-
-bhAdd.addEventListener("mousedown", (e) => e.preventDefault());
-bhAdd.addEventListener("click", () => {
-  if (!hoverLine) return;
-  const to = hoverLine.to;
-  view.dispatch({
-    changes: { from: to, to, insert: "\n" },
-    selection: { anchor: to + 1 },
-  });
-  view.focus();
-  handle.hidden = true;
 });
 
 // 暴露到 window 方便调试 / 自动化验证

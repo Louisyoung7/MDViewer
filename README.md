@@ -112,7 +112,7 @@
 ### ⌨️ 输入手感与文件
 
 - 列表 / 任务 / 引用回车自动续写、空项退出、`Tab` / `Shift+Tab` 缩进
-- `Ctrl/Cmd+B / I / K`、`Ctrl+S`、`Ctrl+F`、顶部格式化工具条、块手柄插入段落
+- `Ctrl/Cmd+B / I / K`、`Ctrl+S`、`Ctrl+F`、顶部格式化工具条
 - 粘贴 / 拖入图片自动落盘到可配置目录并插入 Markdown 图片引用
 - 独立 Web 支持打开 / 保存 / 拖拽文件与草稿恢复
 
@@ -288,7 +288,6 @@ npm run dev                 # http://127.0.0.1:5173
 | 设置项                     | 默认     | 说明                                                                 |
 | -------------------------- | -------- | -------------------------------------------------------------------- |
 | `mdviewer.defaultMode`     | `live`   | 新文档初始视图模式：`live` / `source`（已有记忆状态时以记忆状态为准） |
-| `mdviewer.showBlockHandle` | `true`   | 悬停段落时显示左侧块手柄（+ / 拖拽点）                               |
 | `mdviewer.defaultWidthMode`| `auto`   | 新文档默认宽度模式：`auto` / `fixed`                                 |
 | `mdviewer.editorWidth`     | `860`    | 固定宽度模式下的编辑面宽度（360–2000px）                             |
 | `mdviewer.editorAlign`     | `center` | 固定宽度模式下编辑面的对齐：`left` / `center` / `right`              |

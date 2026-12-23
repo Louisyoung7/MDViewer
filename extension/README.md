@@ -43,7 +43,6 @@ Obsidian 风格的 Markdown **Live Preview** 编辑器（CodeMirror 6）：文�
 | 设置项 | 默认 | 说明 |
 | --- | --- | --- |
 | `mdviewer.defaultMode` | `live` | 新文档初始视图模式：`live` / `source`（已有持久化状态时以持久化状态为准） |
-| `mdviewer.showBlockHandle` | `true` | 悬停段落时显示左侧块手柄（+ / 拖拽点） |
 | `mdviewer.defaultWidthMode` | `auto` | 新文档默认宽度模式：`auto` / `fixed` |
 | `mdviewer.editorWidth` | `860` | 固定宽度模式下的编辑面宽度（360–2000px） |
 | `mdviewer.editorAlign` | `center` | 固定宽度模式下编辑面的对齐：`left` / `center` / `right` |

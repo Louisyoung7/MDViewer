@@ -39,7 +39,7 @@ report.layout = await page.evaluate(() => {
   };
 });
 
-// --- 块手柄 hover ---
+// --- 块手柄（左侧 + / ⠿ 按钮）已移除 ---
 const lineBox = await page.evaluate(() => {
   const el = [...document.querySelectorAll(".cm-line")].find((l) => l.textContent.includes("这是"));
   const r = el.getBoundingClientRect();
@@ -47,18 +47,14 @@ const lineBox = await page.evaluate(() => {
 });
 await page.mouse.move(lineBox.x, lineBox.y);
 await page.waitForTimeout(200);
-report.handle = await page.evaluate(() => {
-  const h = document.getElementById("block-handle");
-  const r = h.getBoundingClientRect();
-  return { hidden: h.hidden, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width) };
-});
+report.handle = await page.evaluate(() => ({
+  removed:
+    !document.getElementById("block-handle") &&
+    !document.getElementById("bh-add") &&
+    document.querySelectorAll(".block-handle, .grip").length === 0,
+}));
 await page.screenshot({ path: "scripts/ui-top.png" });
-
-// 点击 + 手柄插入段落
-const beforeLines = await page.evaluate(() => window.__editor.view.state.doc.lines);
-await page.click("#bh-add");
-const afterLines = await page.evaluate(() => window.__editor.view.state.doc.lines);
-report.handleInsert = { beforeLines, afterLines, ok: afterLines === beforeLines + 1 };
+// 回到初始示例文档与视口，避免影响后续断言
 await page.click("#btn-reset");
 await page.waitForTimeout(200);
 
@@ -1890,12 +1886,8 @@ check(
     r.layout.checkboxStyle?.bg === "rgb(64, 120, 242)",
 );
 
-// 块手柄与大纲
-check("块手柄悬停显示", !r.handle.hidden && r.handle.w === 44);
-check(
-  "块手柄插入段落",
-  r.handleInsert.ok && r.handleInsert.afterLines === r.handleInsert.beforeLines + 1,
-);
+// 左侧块手柄已移除，大纲正常
+check("块手柄已移除", r.handle.removed === true);
 check(
   "大纲折叠",
   r.outlineCollapse.ok && r.outlineCollapse.afterHidden === r.outlineCollapse.beforeHidden + 1,
