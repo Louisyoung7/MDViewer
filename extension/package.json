@@ -2,7 +2,7 @@
   "name": "mdviewer",
   "displayName": "MDViewer Markdown",
   "description": "Obsidian 风格的 Markdown Live Preview 编辑器（CodeMirror 6）：渲染态显示、点击露源码，支持大纲、宽度对齐、公式与表格。",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "publisher": "louisyoung7",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -98,11 +98,6 @@
           ],
           "default": "live",
           "description": "新打开文档的初始视图模式（已有记忆状态时以记忆状态为准）"
-        },
-        "mdviewer.showBlockHandle": {
-          "type": "boolean",
-          "default": true,
-          "description": "悬停段落时在左侧显示块手柄（+ 插入段落 / 拖拽点）"
         },
         "mdviewer.defaultWidthMode": {
           "type": "string",
