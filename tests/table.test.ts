@@ -1,6 +1,6 @@
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
-import { runTableAction, tableAt, tablesOf } from "../src/table";
+import { deleteTable, renderTableInline, runTableAction, tableAt, tablesOf } from "../src/table";
 import { createMarkdownState } from "./helpers/editor";
 
 const TABLE = ["| A | B |", "| :-- | --: |", "| 1\\|x | 2 |", "| 3 | 4 |"].join("\n");
@@ -109,5 +109,66 @@ describe("表格行列命令", () => {
     expect(runTableAction(v, "align-center", { tableIndex: 0, row: 0, col: 0 })).toBe(true);
     expect(runTableAction(v, "align-right", { tableIndex: 0, row: 0, col: 1 })).toBe(true);
     expect(v.state.doc.toString().split("\n")[1]).toBe("| :---: | ---: |");
+  });
+});
+
+describe("删除整张表格", () => {
+  let view: EditorView | null = null;
+
+  afterEach(() => {
+    view?.destroy();
+    view = null;
+    document.body.replaceChildren();
+  });
+
+  function mount(doc: string): EditorView {
+    const parent = document.createElement("div");
+    view = new EditorView({ state: createMarkdownState(doc), parent });
+    return view;
+  }
+
+  it("删除表格并吃掉两侧多余空行", () => {
+    const doc = ["前文", "", TABLE, "", "后文"].join("\n");
+    const v = mount(doc);
+    v.dispatch({ selection: { anchor: doc.indexOf("| A |") + 1 } });
+    expect(deleteTable(v)).toBe(true);
+    expect(v.state.doc.toString()).toBe("前文\n\n后文");
+  });
+
+  it("表格位于文首 / 文末 / 全文时也能干净删除", () => {
+    const head = `${TABLE}\n\n后文`;
+    const v1 = mount(head);
+    v1.dispatch({ selection: { anchor: 2 } });
+    expect(deleteTable(v1)).toBe(true);
+    expect(v1.state.doc.toString()).toBe("后文");
+    v1.destroy();
+
+    const tail = `前文\n\n${TABLE}`;
+    view = new EditorView({
+      state: createMarkdownState(tail),
+      parent: document.createElement("div"),
+    });
+    view.dispatch({ selection: { anchor: tail.indexOf("| A |") + 1 } });
+    expect(deleteTable(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe("前文");
+    view.destroy();
+
+    view = new EditorView({
+      state: createMarkdownState(TABLE),
+      parent: document.createElement("div"),
+    });
+    view.dispatch({ selection: { anchor: 1 } });
+    expect(deleteTable(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe("");
+  });
+});
+
+describe("空单元格渲染", () => {
+  it("空内容打上占位标记，非空内容移除标记", () => {
+    const el = document.createElement("td");
+    renderTableInline(el, "");
+    expect(el.classList.contains("cm-md-table-cell-empty")).toBe(true);
+    renderTableInline(el, "x");
+    expect(el.classList.contains("cm-md-table-cell-empty")).toBe(false);
   });
 });

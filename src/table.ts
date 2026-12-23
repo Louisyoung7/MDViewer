@@ -5,6 +5,7 @@
  * 并由既有桥接链路把增量同步给宿主。表格渲染层（live-preview 的 tableField）
  * 只消费这里导出的内联渲染函数，不参与任何写回。
  */
+import { redo, undo } from "@codemirror/commands";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -107,6 +108,8 @@ function appendInlineOrText(parent: Node, text: string, depth: number, host: Edi
 
 /** 把单元格 Markdown 源码渲染为受限的内联格式（只建 DOM 节点，绝不 innerHTML） */
 export function renderTableInline(container: HTMLElement, text: string): void {
+  // 空单元格需要占位（CSS 伪元素）撑起行高，否则新插入的行会明显比其它行矮
+  container.classList.toggle("cm-md-table-cell-empty", text.length === 0);
   appendInline(container, text, 0, tableHost);
 }
 
@@ -383,6 +386,69 @@ export function cancelActiveTableCell(view: EditorView): void {
   mountTableHandles(td, view, tableEl, row, col);
 }
 
+function editorTextLength(editor: HTMLElement): number {
+  return (editor.textContent ?? "").length;
+}
+
+/** 读取编辑器内选区的字符偏移（仅纯文本编辑框，用于本地撤销栈恢复光标） */
+function getEditorCaret(editor: HTMLElement): number {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return editorTextLength(editor);
+  const range = sel.getRangeAt(0);
+  if (!editor.contains(range.startContainer)) return editorTextLength(editor);
+  const node = range.startContainer;
+  if (node.nodeType === Node.TEXT_NODE) return range.startOffset;
+  let offset = 0;
+  for (let i = 0; i < range.startOffset && i < node.childNodes.length; i++) {
+    offset += node.childNodes[i].textContent?.length ?? 0;
+  }
+  return offset;
+}
+
+/** 把光标放到编辑器文本的指定偏移处（越界时自动夹到两端） */
+function setEditorCaret(editor: HTMLElement, offset: number): void {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const textNode = [...editor.childNodes].find((n) => n.nodeType === Node.TEXT_NODE) ?? null;
+  const range = document.createRange();
+  if (textNode) {
+    const max = (textNode as Text).length;
+    range.setStart(textNode, Math.max(0, Math.min(offset, max)));
+  } else {
+    range.setStart(editor, 0);
+  }
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/** 按点击坐标计算光标在编辑器文本中的位置；拿不到坐标时返回 null（回退到末尾） */
+function caretOffsetFromPoint(editor: HTMLElement, x: number, y: number): number | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  let node: Node | null = null;
+  let offset = 0;
+  if (typeof doc.caretPositionFromPoint === "function") {
+    const pos = doc.caretPositionFromPoint(x, y);
+    if (pos && editor.contains(pos.offsetNode)) {
+      node = pos.offsetNode;
+      offset = pos.offset;
+    }
+  } else if (typeof doc.caretRangeFromPoint === "function") {
+    const range = doc.caretRangeFromPoint(x, y);
+    if (range && editor.contains(range.startContainer)) {
+      node = range.startContainer;
+      offset = range.startOffset;
+    }
+  }
+  if (!node) return null;
+  if (node.nodeType === Node.TEXT_NODE) return offset;
+  if (node === editor) return offset >= editor.childNodes.length ? editorTextLength(editor) : 0;
+  return null;
+}
+
 /** 让单元格进入就地编辑：显示 Markdown 源码，Enter/blur 提交，Esc 取消，Tab 换格 */
 export function editTableCell(
   view: EditorView,
@@ -391,6 +457,7 @@ export function editTableCell(
   from: number,
   row: number,
   col: number,
+  point?: { x: number; y: number },
 ): void {
   if (activeCellEdit) commitActiveTableCell(view);
   const found = cellAt(view.state, { from, row, col });
@@ -400,13 +467,63 @@ export function editTableCell(
   const editor = document.createElement("div");
   editor.className = "cm-md-table-cell-editor";
   editor.setAttribute("contenteditable", "plaintext-only");
-  editor.textContent = found.cell.text;
+  const initialText = found.cell.text;
+  editor.textContent = initialText;
   td.classList.add("cm-md-table-cell-editing");
   td.replaceChildren(editor);
+
+  // 就地编辑自带的撤销栈：输入期间不提交源码，CodeMirror 的撤销历史覆盖不到未提交文本
+  type Snapshot = { text: string; caret: number };
+  let composing = false;
+  const undoStack: Snapshot[] = [];
+  const redoStack: Snapshot[] = [];
+  let current: Snapshot = { text: initialText, caret: initialText.length };
+  const restore = (snap: Snapshot) => {
+    editor.textContent = snap.text;
+    setEditorCaret(editor, snap.caret);
+  };
+  const record = () => {
+    const text = editor.textContent ?? "";
+    if (text === current.text) return;
+    undoStack.push(current);
+    current = { text, caret: getEditorCaret(editor) };
+    redoStack.length = 0;
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
     // contenteditable 的按键不交给 CodeMirror，否则 Tab / Enter / Mod-b 会被 keymap 抢走
     e.stopPropagation();
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey) {
+      const key = e.key.toLowerCase();
+      const isZ = e.code === "KeyZ" || key === "z";
+      const isY = e.code === "KeyY" || key === "y";
+      if (isZ || isY) {
+        e.preventDefault();
+        if (isY || e.shiftKey) {
+          if (redoStack.length) {
+            undoStack.push(current);
+            current = redoStack.pop() as Snapshot;
+            restore(current);
+          } else {
+            // 编辑框内没有可重做的内容：退回 CodeMirror 历史
+            cancelActiveTableCell(view);
+            view.focus();
+            redo(view);
+          }
+        } else if (undoStack.length) {
+          redoStack.push(current);
+          current = undoStack.pop() as Snapshot;
+          restore(current);
+        } else {
+          // 编辑框内没有可撤销的内容：取消编辑并把撤销交还 CodeMirror
+          cancelActiveTableCell(view);
+          view.focus();
+          undo(view);
+        }
+        return;
+      }
+    }
     if (e.key === "Enter") {
       e.preventDefault();
       commitActiveTableCell(view);
@@ -422,8 +539,22 @@ export function editTableCell(
     }
   };
   const onBlur = () => commitActiveTableCell(view);
+  const onCompositionStart = () => {
+    composing = true;
+  };
+  const onCompositionEnd = () => {
+    composing = false;
+    record();
+  };
+  const onInput = (e: Event) => {
+    if (composing || (e as InputEvent).isComposing) return;
+    record();
+  };
   editor.addEventListener("keydown", onKeyDown);
   editor.addEventListener("blur", onBlur);
+  editor.addEventListener("compositionstart", onCompositionStart);
+  editor.addEventListener("compositionend", onCompositionEnd);
+  editor.addEventListener("input", onInput);
   activeCellEdit = {
     from,
     row,
@@ -434,16 +565,17 @@ export function editTableCell(
     cleanup() {
       editor.removeEventListener("keydown", onKeyDown);
       editor.removeEventListener("blur", onBlur);
+      editor.removeEventListener("compositionstart", onCompositionStart);
+      editor.removeEventListener("compositionend", onCompositionEnd);
+      editor.removeEventListener("input", onInput);
     },
   };
   editor.focus();
-  const sel = window.getSelection();
-  if (sel) {
-    const range = document.createRange();
-    range.selectNodeContents(editor);
-    sel.removeAllRanges();
-    sel.addRange(range);
-  }
+  // 点击进入时把光标放到点击位置（不再全选，避免按一下退格/输入就清空整格）；
+  // Tab 换格时落到文本末尾，继续输入即可追加。
+  const caret = point ? caretOffsetFromPoint(editor, point.x, point.y) : null;
+  setEditorCaret(editor, caret ?? initialText.length);
+  current = { text: initialText, caret: getEditorCaret(editor) };
 }
 
 /** 编辑态下的 Tab / Shift-Tab：在同一张表的单元格间循环 */
@@ -511,10 +643,73 @@ export const tableClickHandler = EditorView.domEventHandlers({
     const ri = Number(cell.dataset.row);
     const ci = Number(cell.dataset.col);
     event.preventDefault();
-    editTableCell(view, cell, tableEl, model.from, ri, ci);
+    editTableCell(view, cell, tableEl, model.from, ri, ci, {
+      x: event.clientX,
+      y: event.clientY,
+    });
     return true;
   },
 });
+
+/**
+ * 删除整张表格：移除表格块及其后（或前）一个换行，整次删除只占一步撤销历史。
+ */
+export function deleteTable(view: EditorView, tableEl?: HTMLElement): boolean {
+  const all = tablesOf(view.state);
+  let tableIndex = -1;
+  if (tableEl) {
+    let pos: number | null = null;
+    try {
+      const p = view.posAtDOM(tableEl);
+      if (typeof p === "number") pos = p;
+    } catch {
+      // 回退到最近单元格
+    }
+    if (pos != null) tableIndex = all.findIndex((t) => pos! >= t.from && pos! <= t.to);
+  }
+  if (tableIndex < 0 && lastCell) {
+    tableIndex = all.findIndex((t) => lastCell!.from >= t.from && lastCell!.from <= t.to);
+  }
+  if (tableIndex < 0) {
+    const model = tableAt(view.state, view.state.selection.main.head);
+    if (model) tableIndex = all.findIndex((t) => t.from === model.from);
+  }
+  if (tableIndex < 0) return false;
+
+  closeTableMenu();
+  if (activeCellEdit) {
+    // 正在编辑同一张表：直接取消；编辑其它表：先提交，保证未写回文本不丢
+    if (activeCellEdit.from === all[tableIndex].from) cancelActiveTableCell(view);
+    else commitActiveTableCell(view);
+  }
+  const target = tablesOf(view.state)[tableIndex];
+  if (!target) return false;
+  const doc = view.state.doc;
+  const firstLine = doc.lineAt(target.from);
+  const lastLine = doc.lineAt(target.to);
+  const nextLine = lastLine.number < doc.lines ? doc.line(lastLine.number + 1) : null;
+  const prevLine = firstLine.number > 1 ? doc.line(firstLine.number - 1) : null;
+  let from = firstLine.from;
+  let to = lastLine.to;
+  if (nextLine && nextLine.text.trim() === "") {
+    // 表格后紧跟空行：连空行一起删，避免残留多余空行
+    to = nextLine.number < doc.lines ? doc.line(nextLine.number + 1).from : nextLine.to;
+  } else if (nextLine) {
+    to = nextLine.from;
+  } else if (prevLine && prevLine.text.trim() === "" && firstLine.number > 2) {
+    from = doc.line(firstLine.number - 2).to;
+  } else if (prevLine) {
+    from = prevLine.to;
+  }
+  if (lastCell && lastCell.from >= target.from && lastCell.from <= target.to) lastCell = null;
+  view.dispatch({
+    changes: { from, to, insert: "" },
+    selection: { anchor: from },
+    scrollIntoView: true,
+  });
+  view.focus();
+  return true;
+}
 
 /* ---------------- Tab / Shift-Tab 导航 ---------------- */
 

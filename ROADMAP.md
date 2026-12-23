@@ -61,8 +61,8 @@
 - [x] **6. 表格增强（分三步）**（M7 + M8 已提交 `1e4b141`，M9 握柄与解析修复已提交 `245224e`）
   - [x] **第一步**：单元格内联格式（粗体、斜体、行内代码、删除线、链接、行内 `$...$` 公式）在表格 widget 中按样式渲染
   - [x] `Tab / Shift-Tab` 在相邻单元格间跳转并进入源码编辑
-  - [x] 表格命令：上方/下方加行、左侧/右侧加列、删行/删列、列对齐（`:---` `:---:` `---:`），接入顶栏按钮与表格 widget 内「⋯」悬浮菜单（源码模式与 Live 模式均可用）
-  - [x] **第二步**：可编辑表格 widget —— 表格常驻渲染为 HTML table，点击单元格就地编辑（显示该格 Markdown 源码，Enter / 失焦写回、Esc 取消、Tab / Shift+Tab 换格），编辑期间其余单元格与「⋯」扩展按钮保持渲染可用；源码态编辑路径由顶部「源码模式」显式保留
+  - [x] 表格命令：上方/下方加行、左侧/右侧加列、删行/删列、列对齐（`:---` `:---:` `---:`），接入顶栏「表格操作」按钮与表格 widget 内菜单（源码模式与 Live 模式均可用；v0.2.5 起表格右上角改为红色垃圾箱整表删除按钮）
+  - [x] **第二步**：可编辑表格 widget —— 表格常驻渲染为 HTML table，点击单元格就地编辑（显示该格 Markdown 源码，Enter / 失焦写回、Esc 取消、Tab / Shift+Tab 换格），编辑期间其余单元格与表格操作按钮保持渲染可用；源码态编辑路径由顶部「源码模式」显式保留
   - 说明（设计修正）：最初 M7 采用「点击露源码、widget 让位」，导致进入编辑后扩展操作按钮消失；用户指出这与所见即所得目标冲突，故重做为常驻 widget + 单元格就地编辑。`src/table.ts` 用模块级 `activeCellEdit` / `lastCell` 管理编辑态与命令目标（编辑期间不 dispatch 以免 widget 重建打断输入，提交时只替换 trim 后的内容区间并转义裸 `|`）；`tableClickHandler` 点击后调 `editTableCell`，注意 `closest("[contenteditable]")` 会误命中 CM 的 `.cm-content`，必须限定 `.cm-md-table-cell-editor`；`live-preview.ts` 的 `tableField` 简化为常驻渲染（移除 active/dirty 让位逻辑），源码真值变化时重扫；`main.ts` 在保存 / 切模式 / 替换文档 / 格式化前先提交未写回的单元格
   - [x] 验收：`verify-ui` 补表格格式化、Tab 导航与行列操作；`verify-vscode-webview` 页面 13 覆盖真值回写 / 远端不回声 / 撤销；`bench.mjs` 加 60 行表格基准
   - 实现：新增 `src/table.ts`（表格模型解析按未转义 `|` 切分，兼容全空单元格；`renderTableInline` 用 DOM API 渲染受限内联格式并过滤 `javascript:` 等协议、`isSafeExternalUrl` 把控外链，且先用 `findInlineMathInLine` 切出行内公式再解析其它标记（否则 `$T_s=1/R_B$` 的成对下划线会先被 `_..._` 斜体规则吃掉），公式复用 `renderMathInto` 的 KaTeX 懒加载 / 失败回退管线；`tableNavigateCell` 首末格跳出表格；`tableClickHandler` 接管 mousedown，按单元格的 `data-row/data-col` 把光标放进对应源码格（表格 widget 的 `ignoreEvent()` 必须为 `false`，否则 CM 的 `eventBelongsToEditor` 会在处理器之前丢掉事件）；`runTableAction` 的全部命令只做 `view.dispatch`，原生进入撤销历史与增量同步；删表头被拒绝以免破坏 markdown 表格结构）；`live-preview.ts` 的 `TableWidget` 接入内联渲染与工具按钮，`keymap.ts` 的 Tab / Shift-Tab 先走单元格跳转再回退列表缩进，`main.ts` / `index.html` 接入顶栏菜单，`theme.ts` 补充表格内联格式与菜单样式，`sample.ts` 增加表格增强样例
@@ -71,7 +71,8 @@
   - [x] **第三步（M9）**：行/列悬停握柄与专属菜单 + 行列命令解析修复（已提交 `245224e`）
     - 握柄：表头每列上方、每个数据行左侧留出悬停触发区，鼠标移到附近显形六点握柄；点击列握柄打开列菜单（在左边/右边插入一列、删除列、居左/居中/居右，当前对齐高亮）、点击行握柄打开行菜单（在上方/下方插入一行、删除行），无需先把光标放到某行/某格；菜单操作按「表格序号 + 行/列」定位，提交未写回的单元格编辑后依然准确
     - 修复「点插入行/列后现有内容消失」：`parseTableModel` 改为按 GFM 规则拆分单元格（兼容省略首尾管道符、转义 `\|`、全空单元格、紧跟表格的普通文本行），分隔行对齐解析共用同一拆分；渲染层 `parseTable` 复用同一解析避免两边不一致；列增删整表重建时把各行补齐到统一列数，防止畸形行丢内容
-    - 单元格进入就地编辑替换 DOM 后，提交 / 取消会重新挂载握柄；顶栏「表格操作」与表格右上角「⋯」的通用菜单保留兜底
+    - 单元格进入就地编辑替换 DOM 后，提交 / 取消会重新挂载握柄；顶栏「表格操作」保留通用菜单兜底
+    - [x] **v0.2.5 表格修复**：空单元格用 CSS 伪元素占位撑起行高（插入行 / 列不再偏矮）；点击单元格按点击坐标落光标不再全选整格，编辑框内置本地撤销 / 重做栈（`Ctrl/Cmd+Z`、`Shift+Z` / `Y`，兼容 IME 合成输入，栈空交回 CodeMirror 历史）；右上角「⋯」改为红色垃圾箱按钮，`deleteTable` 单步删除整表并清理相邻空行，工具按钮层级提到列握柄之上避免点击被挡；`tests/table.test.ts` 新增整表删除与空单元格单测，`verify-ui` 新增 `tableFixes` 7 项断言
     - 修复表格单元格内行内公式含 `|`（如绝对值 `$|\vec J_d|$`）被误拆成多列：`splitTableRow`、单元格写回 `escapeCellText` 与列增删后的 `cellPosInText` 统一复用 `findInlineMathInLine` 识别公式区间，公式内的 `|` 不作分隔符也不被转义；`tests/table.test.ts` 新增回归用例
     - 验证：`verify-ui` 新增 `tableHandles` 10 项 checks 全绿（握柄数量与悬停显形、列/行专属菜单与对齐高亮、无首尾管道符表格列插入保留首尾内容、行插入保留内容、编辑中直接点握柄提交后插列、Esc 后握柄恢复、紧跟表格文本不被吞）；`verify-vscode-webview` 页面 13 新增 `handleColInsert` 通过（宿主真值回写与内容保留）；`verify-layout / verify-resize / verify-extension / bench` 全部通过，页面 0 报错；两侧 `tsc` 0 错误、`build:all` 通过（主 chunk 约 740KB）
 

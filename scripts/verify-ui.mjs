@@ -373,6 +373,8 @@ await page.evaluate(() => {
   });
   await page.mouse.click(cellPoint.x, cellPoint.y);
   await page.waitForTimeout(120);
+  // 点击单元格不再全选内容：显式选中格内文本，保留「编辑态直接操作握柄会先提交文本」的断言
+  await page.locator(".cm-md-table-cell-editor").selectText();
   await page.keyboard.type("编辑中");
   await page.locator('.cm-md-table-col-handle[data-col="0"]').click();
   await page.waitForTimeout(100);
@@ -452,6 +454,110 @@ await page.evaluate(() => {
       trailingParagraphKept: tailKept,
     },
   };
+}
+
+/* ================= 表格修复：空行高度 / 单元格编辑与格内撤销 / 整表删除 ================= */
+{
+  const setDoc = async (text) => {
+    await page.evaluate((t) => {
+      const v = window.__editor.view;
+      v.dispatch({
+        changes: { from: 0, to: v.state.doc.length, insert: t },
+        selection: { anchor: 0 },
+      });
+    }, text);
+    await page.waitForTimeout(420);
+  };
+  const getDoc = () => page.evaluate(() => window.__editor.view.state.doc.toString());
+
+  await setDoc(["# T", "", "| A | B |", "| --- | --- |", "| a1 | b1 |", "", "尾部正文"].join("\n"));
+  await page.locator('.cm-md-table-row-handle[data-row="1"]').click();
+  await page.waitForTimeout(100);
+  await page.click('[data-table-action="row-below"]');
+  await page.waitForTimeout(220);
+  const rowHeights = await page.evaluate(() =>
+    [...document.querySelectorAll(".cm-md-table tr")].map((tr) =>
+      Math.round(tr.getBoundingClientRect().height),
+    ),
+  );
+
+  // 点击进入编辑：不再全选；输入追加、格内 Ctrl+Z 可回退，退格只删一个字符
+  const cellPoint = await page.evaluate(() => {
+    const td = document.querySelector('.cm-md-table td[data-row="1"][data-col="0"]');
+    if (!td) return null;
+    const r = td.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(cellPoint.x, cellPoint.y);
+  await page.waitForTimeout(140);
+  await page.keyboard.press("End");
+  await page.keyboard.type("X");
+  await page.waitForTimeout(60);
+  const appendedText = await page.evaluate(
+    () => document.querySelector(".cm-md-table-cell-editor")?.textContent,
+  );
+  await page.keyboard.press("Backspace");
+  await page.waitForTimeout(60);
+  const afterOneBackspace = await page.evaluate(
+    () => document.querySelector(".cm-md-table-cell-editor")?.textContent,
+  );
+  await page.keyboard.type("Y");
+  await page.waitForTimeout(60);
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(80);
+  const afterInCellUndo = await page.evaluate(
+    () => document.querySelector(".cm-md-table-cell-editor")?.textContent,
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(120);
+
+  // 右上角按钮改为红色垃圾箱：点击删除整张表格，Ctrl+Z 可恢复
+  await page.locator(".cm-md-table-wrap").hover();
+  await page.waitForTimeout(140);
+  const deleteBtn = await page.evaluate(() => {
+    const el = document.querySelector(".cm-md-table-delete-btn");
+    return {
+      count: document.querySelectorAll(".cm-md-table-delete-btn").length,
+      title: el?.getAttribute("title") ?? "",
+      color: el ? getComputedStyle(el).color : "",
+      toolsCount: document.querySelectorAll(".cm-md-table-tools-btn").length,
+    };
+  });
+  await page.locator(".cm-md-table-delete-btn").click();
+  await page.waitForTimeout(200);
+  const afterDelete = await getDoc();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(200);
+  const afterDeleteUndo = await getDoc();
+
+  report.tableFixes = {
+    rowHeights,
+    appendedText,
+    afterOneBackspace,
+    afterInCellUndo,
+    deleteBtn,
+    afterDelete,
+    afterDeleteUndo,
+    checks: {
+      insertedRowHeightMatches:
+        rowHeights.length === 3 && rowHeights.every((h) => Math.abs(h - rowHeights[0]) <= 1),
+      clickDoesNotSelectAll: appendedText === "a1X",
+      backspaceDeletesOneChar: afterOneBackspace === "a1",
+      inCellUndoRestores: afterInCellUndo === "a1",
+      deleteButtonIsRedTrash:
+        deleteBtn.count === 1 &&
+        deleteBtn.toolsCount === 1 &&
+        deleteBtn.title === "删除整个表格" &&
+        deleteBtn.color === "rgb(224, 108, 117)",
+      deleteRemovesWholeTable:
+        !afterDelete.includes("| A | B |") && afterDelete.includes("尾部正文"),
+      deleteUndoRestoresTable:
+        afterDeleteUndo.includes("| A | B |") && afterDeleteUndo.includes("| a1 | b1 |"),
+    },
+  };
+
+  await page.click("#btn-reset");
+  await page.waitForTimeout(200);
 }
 
 /* ================= 新增：图片 / 链接 / 代码复制 / 搜索 ================= */
@@ -1880,6 +1986,11 @@ check(
     r.tableHandles.menuWhileEdit?.kind === "col" &&
     r.tableHandles.menuWhileEdit?.rect?.width > 0,
   JSON.stringify(r.tableHandles.checks),
+);
+check(
+  "表格修复（空行高度 / 单元格编辑 / 整表删除）",
+  allTrue(r.tableFixes.checks),
+  JSON.stringify(r.tableFixes.checks),
 );
 
 // 图片、复制、外链、搜索

@@ -39,7 +39,7 @@ import { copyTextToClipboard, type EditorHost, isSafeLink, openExternalLink } fr
 import { findInlineMathInLine, MathWidget, mathBlocksOf } from "./math";
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 import { createPreviewButton } from "./preview-window";
-import { mountTableHandles, openTableMenu, parseTableBlock, renderTableInline } from "./table";
+import { deleteTable, mountTableHandles, parseTableBlock, renderTableInline } from "./table";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
@@ -248,22 +248,38 @@ class TableWidget extends WidgetType {
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     wrap.className = "cm-md-table-wrap";
-    // 悬停出现的操作按钮：打开行列 / 对齐菜单，不改变光标与文档
+    // 悬停出现的整表删除按钮：行列 / 对齐操作已由列握柄与行握柄菜单承担，这里只保留删除整表
     const tools = document.createElement("div");
     tools.className = "cm-md-table-tools";
-    const menuBtn = document.createElement("button");
-    menuBtn.type = "button";
-    menuBtn.className = "cm-md-table-tools-btn";
-    menuBtn.title = "表格操作";
-    menuBtn.textContent = "⋯";
-    menuBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-    menuBtn.addEventListener("mousedown", (e) => e.preventDefault());
-    menuBtn.addEventListener("click", (e) => {
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "cm-md-table-tools-btn cm-md-table-delete-btn";
+    deleteBtn.title = "删除整个表格";
+    deleteBtn.setAttribute("aria-label", deleteBtn.title);
+    const trash = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    trash.setAttribute("viewBox", "0 0 16 16");
+    trash.setAttribute("width", "14");
+    trash.setAttribute("height", "14");
+    trash.setAttribute("fill", "none");
+    trash.setAttribute("stroke", "currentColor");
+    trash.setAttribute("stroke-width", "1.5");
+    trash.setAttribute("stroke-linecap", "round");
+    trash.setAttribute("stroke-linejoin", "round");
+    trash.setAttribute("aria-hidden", "true");
+    for (const d of ["M3 5h10", "M6 5V3h4v2", "M5 5l.5 8h5L11 5", "M6.5 7.5v3", "M9.5 7.5v3"]) {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d);
+      trash.appendChild(path);
+    }
+    deleteBtn.appendChild(trash);
+    deleteBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+    deleteBtn.addEventListener("mousedown", (e) => e.preventDefault());
+    deleteBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openTableMenu(view, menuBtn);
+      deleteTable(view, table);
     });
-    tools.appendChild(menuBtn);
+    tools.appendChild(deleteBtn);
     wrap.appendChild(tools);
 
     const table = document.createElement("table");

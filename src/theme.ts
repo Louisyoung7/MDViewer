@@ -618,7 +618,8 @@ export const editorTheme = EditorView.theme(
       position: "absolute",
       top: "2px",
       right: "4px",
-      zIndex: "2",
+      // 高于列握柄（z-index: 3），否则最后一列的透明触发区会挡住右上角按钮的点击
+      zIndex: "4",
       opacity: "0",
       transition: "opacity .12s",
     },
@@ -636,6 +637,21 @@ export const editorTheme = EditorView.theme(
       cursor: "pointer",
     },
     ".cm-md-table-tools-btn:hover": { color: "var(--fg-strong)" },
+    ".cm-md-table-delete-btn": {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "22px",
+      height: "18px",
+      padding: "0",
+      color: "#e06c75",
+      lineHeight: "1",
+    },
+    ".cm-md-table-delete-btn:hover": {
+      color: "#ff7b86",
+      background: "rgba(224, 108, 117, .16)",
+    },
+    ".cm-md-table-delete-btn svg": { display: "block" },
     // 行 / 列悬停握柄：整条触发区透明但可悬停，进入附近即显形
     ".cm-md-table-handle": {
       position: "absolute",
@@ -714,6 +730,11 @@ export const editorTheme = EditorView.theme(
       color: "var(--fg-strong)",
     },
     ".cm-md-table td": { color: "var(--fg)" },
+    // 空单元格用零宽占位撑起行高（新插入的空行不会比其它行矮一截）
+    ".cm-md-table th.cm-md-table-cell-empty:not(.cm-md-table-cell-editing)::before, .cm-md-table td.cm-md-table-cell-empty:not(.cm-md-table-cell-editing)::before":
+      {
+        content: '"\\00a0"',
+      },
     // 单元格就地编辑：平时是渲染态，点击后该格显示 Markdown 源码供直接输入
     ".cm-md-table-cell-editing": {
       backgroundColor: "var(--accent-soft)",
