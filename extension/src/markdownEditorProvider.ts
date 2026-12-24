@@ -37,6 +37,74 @@ interface Session {
   lastDirty: boolean;
   ready: boolean;
   disposed: boolean;
+  /** 当前编辑器面板是否处于激活（聚焦）状态，决定宿主撤销/重做转发给哪个 webview */
+  active: boolean;
+  post: (message: HostToWebviewMessage) => void;
+  enqueueEdit: (task: () => Promise<void>) => void;
+}
+
+/** 同一文档的多个编辑器实例（并排视图）共享宿主事件处理所需的注册表 */
+const sessionsByUri = new Map<string, Set<Session>>();
+/** 同一次宿主撤销/重做事件只会分发给所有 session 的监听，保证只拦截处理一次 */
+const handledHistoryEvents = new WeakSet<object>();
+
+function historyActionOf(
+  reason: vscode.TextDocumentChangeReason | undefined,
+): "undo" | "redo" | null {
+  if (reason === undefined) return null;
+  if (reason === (vscode.TextDocumentChangeReason?.Undo ?? 1)) return "undo";
+  if (reason === (vscode.TextDocumentChangeReason?.Redo ?? 2)) return "redo";
+  return null;
+}
+
+function activeSessionOf(uriKey: string): Session | undefined {
+  const set = sessionsByUri.get(uriKey);
+  if (!set) return undefined;
+  for (const s of set) {
+    if (!s.disposed && s.active) return s;
+  }
+  return undefined;
+}
+
+/**
+ * 宿主原生撤销 / 重做（菜单、命令面板、宿主键位路由）拦截：
+ * - 立即把文档恢复成撤销前的文本，让这次宿主栈操作不产生实际效果；
+ * - 把 undo/redo 转发给活动的 webview，由 CodeMirror 单一历史栈执行并同步回来。
+ * 这样宿主那条「每个 WorkspaceEdit 一步」的撤销栈被旁路，不再与 CM 历史分叉打架。
+ */
+function interceptHostHistory(active: Session, action: "undo" | "redo"): void {
+  const key = active.document.uri.toString();
+  const preUndoText = active.syncedText;
+  const sessions = sessionsByUri.get(key);
+  // 所有视图先把基线对齐到撤销前文本：恢复写回的 change 事件会被识别为回声
+  if (sessions) {
+    for (const s of sessions) s.syncedText = preUndoText;
+  }
+  const doc = active.document;
+  active.enqueueEdit(async () => {
+    if (active.disposed) return;
+    const current = doc.getText();
+    if (current !== preUndoText) {
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(
+        doc.uri,
+        new vscode.Range(doc.positionAt(0), doc.positionAt(current.length)),
+        preUndoText,
+      );
+      const ok = await vscode.workspace.applyEdit(edit);
+      if (!ok) {
+        if (active.disposed) return;
+        const fallback = doc.getText();
+        if (sessions) {
+          for (const s of sessions) s.syncedText = fallback;
+        }
+        active.post({ type: "update", text: fallback });
+        return;
+      }
+    }
+    if (active.disposed) return;
+    active.post({ type: "history", action });
+  });
 }
 
 export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
@@ -58,6 +126,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
     };
     webview.html = renderWebviewHtml(webview, webviewRoot);
 
+    const uriKey = document.uri.toString();
     const session: Session = {
       document,
       webview,
@@ -65,11 +134,25 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
       lastDirty: !!document.isDirty,
       ready: false,
       disposed: false,
+      active: true,
+      post: () => {},
+      enqueueEdit: () => {},
     };
     const disposables: vscode.Disposable[] = [];
     const post = (message: HostToWebviewMessage): void => {
       if (!session.disposed) void webview.postMessage(message);
     };
+    session.post = post;
+    let sessions = sessionsByUri.get(uriKey);
+    if (!sessions) {
+      sessions = new Set();
+      sessionsByUri.set(uriKey, sessions);
+    }
+    sessions.add(session);
+    session.active = (webviewPanel as vscode.WebviewPanel & { active?: boolean }).active !== false;
+    webviewPanel.onDidChangeViewState?.((event) => {
+      session.active = event.webviewPanel.active;
+    });
     const fileName = (): string => path.basename(document.uri.fsPath || document.uri.path);
 
     /* ---------------- 宿主 → Webview ---------------- */
@@ -100,10 +183,20 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
     // 因此不能靠 contentChanges 判断是否要同步：统一用文本比对，文本没变就是回声 / 纯 dirty 事件。
     disposables.push(
       vscode.workspace.onDidChangeTextDocument((event) => {
-        if (event.document.uri.toString() !== document.uri.toString()) return;
+        if (event.document.uri.toString() !== uriKey) return;
         postDirty(!!event.document.isDirty);
         const text = event.document.getText();
         if (text === session.syncedText) return; // 自己应用编辑的回声，或仅 dirty 变化
+        const historyAction = historyActionOf(event.reason);
+        if (historyAction) {
+          if (handledHistoryEvents.has(event)) return;
+          const active = activeSessionOf(uriKey);
+          if (active) {
+            handledHistoryEvents.add(event);
+            interceptHostHistory(active, historyAction);
+            return;
+          }
+        }
         session.syncedText = text;
         if (session.ready) post({ type: "update", text });
       }),
@@ -285,6 +378,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         /* 任务内部已兜底并回发宿主真值 */
       });
     };
+    session.enqueueEdit = enqueueEdit;
 
     const saveDocument = async (): Promise<void> => {
       try {
@@ -409,6 +503,8 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
 
     webviewPanel.onDidDispose(() => {
       session.disposed = true;
+      sessions.delete(session);
+      if (sessions.size === 0) sessionsByUri.delete(uriKey);
       for (const d of disposables) d.dispose();
       disposables.length = 0;
     });

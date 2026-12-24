@@ -34,7 +34,7 @@ import { mathClickHandler, mathField } from "./math";
 import { mermaidClickHandler, mermaidField, mermaidThemePlugin } from "./mermaid";
 import type { EditorTypography } from "./protocol";
 import { svgField } from "./svg";
-import { tableClickHandler } from "./table";
+import { tableCellEditSync, tableClickHandler } from "./table";
 import { editorTheme } from "./theme";
 
 /** 围栏代码块内的语言高亮配色 */
@@ -126,6 +126,9 @@ export function createEditor(opts: CreateEditorOptions) {
         ...searchKeymap,
         ...completionKeymap,
       ]),
+
+      // 表格单元格输入与 CM 历史同步（撤销/重做时把文档真值写回编辑框）
+      tableCellEditSync,
 
       // 更新监听
       EditorView.updateListener.of((u) => {

@@ -39,7 +39,14 @@ import { copyTextToClipboard, type EditorHost, isSafeLink, openExternalLink } fr
 import { findInlineMathInLine, MathWidget, mathBlocksOf } from "./math";
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 import { createPreviewButton } from "./preview-window";
-import { deleteTable, mountTableHandles, parseTableBlock, renderTableInline } from "./table";
+import {
+  deleteTable,
+  mountTableHandles,
+  parseTableBlock,
+  refreshTablesEffect,
+  renderTableInline,
+  updateEditingTableDom,
+} from "./table";
 
 const hide = Decoration.replace({});
 const mark = (cls: string) => Decoration.mark({ class: cls });
@@ -234,6 +241,7 @@ class ImageWidget extends WidgetType {
  */
 class TableWidget extends WidgetType {
   constructor(
+    readonly from: number,
     readonly rows: string[][],
     readonly aligns: ("left" | "center" | "right")[],
   ) {
@@ -244,6 +252,13 @@ class TableWidget extends WidgetType {
       JSON.stringify(other.rows) === JSON.stringify(this.rows) &&
       JSON.stringify(other.aligns) === JSON.stringify(this.aligns)
     );
+  }
+  /**
+   * 内容变化（单元格编辑逐次输入 / 撤销重做）时，若旧 DOM 正在被就地编辑则原地更新
+   * 其它单元格并保留编辑框节点；否则返回 false 让 CodeMirror 重建 DOM。
+   */
+  updateDOM(dom: HTMLElement, view: EditorView) {
+    return updateEditingTableDom(dom, view, this.from, this.rows, this.aligns);
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
@@ -492,11 +507,11 @@ const MATH_CONTAINER_NODES = new Set([
   "Task",
 ]);
 
-/** 解析表格语法树：返回行（首行为表头）与每列对齐方式；拆分规则与行列命令共用（src/table.ts） */
+/** 解析表格语法树：返回行（首行为表头）、每列对齐方式与实际表格区间；拆分规则与行列命令共用（src/table.ts） */
 function parseTable(
   state: EditorState,
   node: SyntaxNode,
-): { rows: string[][]; aligns: ("left" | "center" | "right")[] } {
+): { rows: string[][]; aligns: ("left" | "center" | "right")[]; from: number; to: number } {
   return parseTableBlock(state, node);
 }
 
@@ -1168,17 +1183,11 @@ interface TableState {
   deco: DecorationSet;
 }
 
-function tableFromNode(state: EditorState, node: SyntaxNode): TableData {
-  const doc = state.doc;
-  const firstLn = doc.lineAt(node.from).number;
-  const lastLn = doc.lineAt(Math.max(node.from, node.to - 1)).number;
-  const { rows, aligns } = parseTable(state, node);
-  return {
-    from: doc.line(firstLn).from,
-    to: doc.line(lastLn).to,
-    rows,
-    aligns,
-  };
+function tableFromNode(state: EditorState, node: SyntaxNode): TableData | null {
+  const { rows, aligns, from, to } = parseTable(state, node);
+  // 实际表格区间以解析模型为准：紧跟表格、无空行分隔且不含管道符的普通文本行不并入表格
+  if (!rows.length || to <= from) return null;
+  return { from, to, rows, aligns };
 }
 
 /** 全文档扫描表格（初始化、表格语法真正变化时调用） */
@@ -1188,7 +1197,8 @@ function collectTables(state: EditorState): TableData[] {
   tree.iterate({
     enter(ref) {
       if (ref.name === "Table") {
-        tables.push(tableFromNode(state, ref.node));
+        const table = tableFromNode(state, ref.node);
+        if (table) tables.push(table);
         return false;
       }
     },
@@ -1205,7 +1215,7 @@ function buildTableDeco(state: EditorState, tables: TableData[]): DecorationSet 
     const to = Math.min(t.to, doc.length);
     if (to <= from) continue;
     out.push(
-      Decoration.replace({ block: true, widget: new TableWidget(t.rows, t.aligns) }).range(
+      Decoration.replace({ block: true, widget: new TableWidget(t.from, t.rows, t.aligns) }).range(
         from,
         to,
       ),
@@ -1222,9 +1232,19 @@ function scanTables(state: EditorState): TableState {
   return rebuildTables(state, collectTables(state));
 }
 
-function isTouched(table: TableData, ranges: Array<[number, number]>): boolean {
+function isTouched(
+  table: TableData,
+  ranges: Array<[number, number]>,
+  oldState: EditorState,
+): boolean {
   for (const [a, b] of ranges) {
     if (a <= table.to && b >= table.from) return true;
+    // 表格后紧跟的下一行：补上管道符后可能立刻成为表格数据行，需要重扫让表格扩展
+    if (a > table.to) {
+      const tableEndLine = oldState.doc.lineAt(Math.min(table.to, oldState.doc.length));
+      if (oldState.doc.lineAt(Math.min(a, oldState.doc.length)).number === tableEndLine.number + 1)
+        return true;
+    }
   }
   return false;
 }
@@ -1232,6 +1252,8 @@ function isTouched(table: TableData, ranges: Array<[number, number]>): boolean {
 export const tableField = StateField.define<TableState>({
   create: (state) => scanTables(state),
   update(value, tr) {
+    // 提交 / 取消单元格编辑后强制重扫，避免复用旧 widget 的过期 DOM
+    if (tr.effects.some((e) => e.is(refreshTablesEffect))) return scanTables(tr.state);
     if (!tr.docChanged) return value;
     const ranges: Array<[number, number]> = [];
     let tableLikeInsert = false;
@@ -1246,8 +1268,8 @@ export const tableField = StateField.define<TableState>({
     // 新增/粘贴整段表格语法：结构变化，全文重扫
     if (tableLikeInsert) return scanTables(tr.state);
 
-    // 表格源码真的变了：重扫以反映新内容（单元格编辑提交也走这里）
-    if (value.tables.some((t) => isTouched(t, ranges))) return scanTables(tr.state);
+    // 表格源码真的变了（或紧邻表格的下一行被编辑）：重扫以反映新内容（单元格编辑提交也走这里）
+    if (value.tables.some((t) => isTouched(t, ranges, tr.startState))) return scanTables(tr.state);
 
     // 表格外的编辑：映射区间、复用 decoration
     const tables = value.tables

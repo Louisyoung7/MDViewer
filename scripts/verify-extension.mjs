@@ -744,6 +744,55 @@ report.nativeUndo = {
   matches: webview.posted.filter((m) => m.type === "update").at(-1)?.text === doc.text,
 };
 
+/* ---------- 宿主原生撤销/重做拦截：恢复原文 + 转发 history 给 webview，由 CM 单一历史栈执行 ---------- */
+{
+  const preUndo = doc.text;
+  const updatesBeforeHostUndo = webview.posted.filter((m) => m.type === "update").length;
+  // 模拟 VS Code 菜单 Undo：宿主栈把文档回退成旧版本（reason = Undo）
+  doc.text = preUndo.slice(0, -1);
+  for (const cb of [...state.listeners.change]) {
+    cb({ document: doc, contentChanges: [{ text: "host undo" }], reason: 1 });
+  }
+  await tick(70);
+  const restored = doc.text;
+  const historyMsg = webview.posted.filter((m) => m.type === "history").at(-1);
+  const updatesDuringHostUndo =
+    webview.posted.filter((m) => m.type === "update").length - updatesBeforeHostUndo;
+  // webview 收到 history 后按 CM 历史撤销，回传反向增量
+  webview.emit({
+    type: "edit",
+    changes: [{ from: preUndo.length - 1, to: preUndo.length, insert: "" }],
+    text: preUndo.slice(0, -1),
+  });
+  await tick(60);
+  const afterUndoEdit = doc.text;
+  // 宿主菜单 Redo：同样先恢复再转发，由 webview 回传重做增量
+  const beforeRedo = doc.text;
+  doc.text = preUndo;
+  for (const cb of [...state.listeners.change]) {
+    cb({ document: doc, contentChanges: [{ text: "host redo" }], reason: 2 });
+  }
+  await tick(70);
+  const restoredRedo = doc.text;
+  const redoMsg = webview.posted.filter((m) => m.type === "history").at(-1);
+  webview.emit({
+    type: "edit",
+    changes: [{ from: beforeRedo.length, to: beforeRedo.length, insert: "C" }],
+    text: beforeRedo + "C",
+  });
+  await tick(60);
+  report.hostHistory = {
+    preUndo,
+    restored,
+    historyMsg,
+    updatesDuringHostUndo,
+    afterUndoEdit,
+    restoredRedo,
+    redoMsg,
+    afterRedoEdit: doc.text,
+  };
+}
+
 /* ---------- 设置热更新：editor.* 变更 → settings 消息（排版） ---------- */
 state.settings["editor.fontSize"] = 20;
 state.settings["editor.wordWrap"] = "on";
@@ -1192,6 +1241,19 @@ eq("applyEditFailure.afterRecover", report.applyEditFailure.afterRecover, "Z宿�
 check(
   "nativeUndo 回放一致",
   report.nativeUndo.matches && report.nativeUndo.lastUpdate === "Z宿主被别人改了ABC",
+);
+check(
+  "宿主撤销/重做拦截并转发 CM 历史",
+  report.hostHistory.restored === report.hostHistory.preUndo &&
+    report.hostHistory.historyMsg?.type === "history" &&
+    report.hostHistory.historyMsg?.action === "undo" &&
+    report.hostHistory.updatesDuringHostUndo === 0 &&
+    report.hostHistory.afterUndoEdit === report.hostHistory.preUndo.slice(0, -1) &&
+    report.hostHistory.restoredRedo === report.hostHistory.afterUndoEdit &&
+    report.hostHistory.redoMsg?.type === "history" &&
+    report.hostHistory.redoMsg?.action === "redo" &&
+    report.hostHistory.afterRedoEdit === report.hostHistory.preUndo,
+  JSON.stringify(report.hostHistory),
 );
 
 // 设置热更新与 dirty

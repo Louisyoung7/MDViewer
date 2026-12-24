@@ -156,6 +156,8 @@ export interface BridgeCallbacks {
   onStatus(message: string): void;
   /** init 已应用（文档、文件名、光标就绪） */
   onInit(): void;
+  /** 宿主菜单 / 命令的撤销重做转发：统一交给 CodeMirror 历史栈 */
+  onHistory?(action: "undo" | "redo"): void;
 }
 
 /** 旧文本 → 新文本的最小单区间差异：外部修改回放时保留光标与滚动位置 */
@@ -292,6 +294,9 @@ export class VsCodeBridge {
         break;
       case "status":
         this.callbacks.onStatus(msg.message);
+        break;
+      case "history":
+        this.callbacks.onHistory?.(msg.action);
         break;
     }
   };

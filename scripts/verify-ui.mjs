@@ -556,6 +556,133 @@ await page.evaluate(() => {
   await page.waitForTimeout(200);
 }
 
+/* ================= 表格单元格编辑：单一 CodeMirror 历史栈 ================= */
+{
+  const setDoc = async (text) => {
+    await page.evaluate((t) => {
+      const v = window.__editor.view;
+      v.dispatch({
+        changes: { from: 0, to: v.state.doc.length, insert: t },
+        selection: { anchor: 0 },
+      });
+    }, text);
+    await page.waitForTimeout(450);
+  };
+  const getDoc = () => page.evaluate(() => window.__editor.view.state.doc.toString());
+  const base = ["# T", "", "| A | B |", "| --- | --- |", "| a1 | b1 |", "", "尾部正文"].join("\n");
+  await setDoc(base);
+  const enterCell = async () => {
+    const pt = await page.evaluate(() => {
+      const td = document.querySelector('.cm-md-table td[data-row="1"][data-col="0"]');
+      if (!td) return null;
+      const r = td.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.click(pt.x, pt.y);
+    await page.waitForTimeout(140);
+    await page.evaluate(() => {
+      window.__editNode = document.querySelector(".cm-md-table-cell-editor");
+    });
+  };
+  const editorState = () =>
+    page.evaluate(() => ({
+      doc: window.__editor.view.state.doc.toString(),
+      editorText: document.querySelector(".cm-md-table-cell-editor")?.textContent ?? null,
+      sameNode: window.__editNode === document.querySelector(".cm-md-table-cell-editor"),
+      connected: window.__editNode?.isConnected ?? false,
+      focused: document.activeElement === window.__editNode,
+    }));
+
+  // 输入即时写回文档；同一组连续输入一次撤销整组回退，且编辑框 DOM/焦点不重建
+  await enterCell();
+  await page.keyboard.press("End");
+  await page.keyboard.type("XYZ");
+  await page.waitForTimeout(90);
+  const duringEdit = await editorState();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(120);
+  const afterUndo = await editorState();
+  await page.keyboard.press("Control+y");
+  await page.waitForTimeout(120);
+  const afterRedo = await editorState();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(180);
+  const afterCommit = await getDoc();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(180);
+  const afterCommitUndo = await getDoc();
+  const tableCellText = () =>
+    page.evaluate(
+      () =>
+        document.querySelector('.cm-md-table td[data-row="1"][data-col="0"]')?.textContent ?? null,
+    );
+  // 提交后撤销：表格 widget DOM 应随文档立刻重渲染（不能等点击单元格才刷新）
+  const afterCommitUndoCell = await tableCellText();
+  await page.keyboard.press("Control+y");
+  await page.waitForTimeout(180);
+  const afterCommitRedo = await getDoc();
+  const afterCommitRedoCell = await tableCellText();
+
+  // Esc 取消跨多组（>500ms 间隔）输入：全部回退到进入编辑前，不残留历史脏数据
+  await setDoc(base);
+  await enterCell();
+  await page.keyboard.press("End");
+  await page.keyboard.type("Q");
+  await page.waitForTimeout(650);
+  await page.keyboard.type("R");
+  await page.waitForTimeout(90);
+  const beforeEsc = await getDoc();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(220);
+  const afterEsc = await getDoc();
+
+  // 紧跟表格、无空行分隔且不带管道符的普通文本行：渲染为正文，不并入表格
+  await setDoc(["| 姓名 | 年龄 |", "| --- | --- |", "| 张伟 | 28 |", "asdas"].join("\n"));
+  const trailing = await page.evaluate(() => ({
+    cells: [...document.querySelectorAll(".cm-md-table th, .cm-md-table td")].map(
+      (c) => c.textContent?.trim() ?? "",
+    ),
+    lines: [...document.querySelectorAll(".cm-line")].map((l) => l.textContent ?? ""),
+  }));
+
+  report.tableSingleHistory = {
+    duringEdit,
+    afterUndo,
+    afterRedo,
+    afterCommit,
+    afterCommitUndo,
+    afterCommitUndoCell,
+    afterCommitRedo,
+    afterCommitRedoCell,
+    beforeEsc,
+    afterEsc,
+    trailing,
+    checks: {
+      liveWritesDoc: duringEdit.doc.includes("| a1XYZ |"),
+      keepsEditorDom:
+        duringEdit.editorText === "a1XYZ" &&
+        duringEdit.sameNode &&
+        duringEdit.connected &&
+        duringEdit.focused,
+      groupUndoOnce: afterUndo.editorText === "a1" && afterUndo.doc.includes("| a1 |"),
+      undoKeepsEditorAlive: afterUndo.sameNode && afterUndo.connected && afterUndo.focused,
+      redoRestoresGroup: afterRedo.editorText === "a1XYZ",
+      commitPersists: afterCommit.includes("| a1XYZ |"),
+      undoAfterCommitReverts: afterCommitUndo.includes("| a1 |"),
+      commitUndoRefreshesTable: afterCommitUndoCell === "a1",
+      commitRedoRefreshesTable:
+        afterCommitRedo.includes("| a1XYZ |") && afterCommitRedoCell === "a1XYZ",
+      escRevertsMultiGroup: beforeEsc.includes("| a1QR |") && afterEsc === base,
+      trailingParagraphNotInTable:
+        !trailing.cells.includes("asdas") &&
+        trailing.cells.includes("张伟") &&
+        trailing.lines.some((t) => t.includes("asdas")),
+    },
+  };
+  await page.click("#btn-reset");
+  await page.waitForTimeout(200);
+}
+
 /* ================= 新增：图片 / 链接 / 代码复制 / 搜索 ================= */
 await page.evaluate(() => {
   document.getElementById("settings-menu").hidden = true;
@@ -1983,6 +2110,11 @@ check(
   "表格修复（空行高度 / 单元格编辑 / 整表删除）",
   allTrue(r.tableFixes.checks),
   JSON.stringify(r.tableFixes.checks),
+);
+check(
+  "表格单元格单一撤销栈",
+  allTrue(r.tableSingleHistory.checks),
+  JSON.stringify(r.tableSingleHistory),
 );
 
 // 图片、复制、外链、搜索

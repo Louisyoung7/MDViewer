@@ -57,6 +57,8 @@ export type HostToWebviewMessage =
     }
   | { type: "update"; text: string }
   | { type: "settings"; settings: EditorSettings }
+  /** 宿主菜单 / 命令触发的撤销重做：交给 webview 内 CodeMirror 统一历史栈执行 */
+  | { type: "history"; action: "undo" | "redo" }
   | { type: "dirty"; dirty: boolean }
   | { type: "status"; message: string }
   | { type: "imageSaved"; requestId: string; relativePath: string }

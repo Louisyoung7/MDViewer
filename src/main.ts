@@ -25,7 +25,12 @@ import {
 import type { EditorSettings } from "./protocol";
 import { SAMPLE, stressDoc } from "./sample";
 import { syncSvgInvert, watchSvgInvertTheme } from "./svg-invert";
-import { commitActiveTableCell, configureTableCommands, openTableMenu } from "./table";
+import {
+  commitActiveTableCell,
+  configureTableCommands,
+  isEditingTableCell,
+  openTableMenu,
+} from "./table";
 import { createVsCodeHost, getVsCodeApi, VsCodeBridge } from "./vscode-bridge";
 
 const editorWrap = document.getElementById("editor")!;
@@ -256,6 +261,10 @@ if (vscodeApi && vscodeHost) {
       view.focus();
     },
     onSettings: (settings, initial) => applyHostSettings(settings, initial),
+    onHistory: (action) => {
+      const changed = action === "undo" ? undo(view) : redo(view);
+      if (changed && !isEditingTableCell()) view.focus();
+    },
   });
   bridge = vscodeBridge;
   (window as unknown as { __vscodeBridge: VsCodeBridge | null }).__vscodeBridge = bridge;

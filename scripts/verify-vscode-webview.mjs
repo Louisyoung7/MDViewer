@@ -548,6 +548,18 @@ const report = {};
   const afterInputUndo = await docText();
   const forwardedAfterInputUndo = await page.evaluate(() => window.__preloadForwarded.length);
 
+  // 宿主菜单 / 命令撤销重做：扩展转发 history 消息 → 交由 CM 历史执行并回传增量
+  const editsBeforeHostRedo = (await hostEdits()).length;
+  await page.evaluate(() => window.postMessage({ type: "history", action: "redo" }, "*"));
+  await page.waitForTimeout(150);
+  const afterHostRedo = await docText();
+  const hostRedoEdit = (await hostEdits()).at(-1);
+  await page.evaluate(() => window.postMessage({ type: "history", action: "undo" }, "*"));
+  await page.waitForTimeout(150);
+  const afterHostUndo = await docText();
+  const hostUndoEdit = (await hostEdits()).at(-1);
+  const afterHostHistoryEdits = (await hostEdits()).length;
+
   report.webviewHistory = {
     afterTyping,
     editsAfterTyping,
@@ -564,6 +576,11 @@ const report = {};
     forwardedAfterButtonUndo,
     afterInputUndo,
     forwardedAfterInputUndo,
+    afterHostRedo,
+    hostRedoEdit,
+    afterHostUndo,
+    hostUndoEdit,
+    hostHistoryEdits: afterHostHistoryEdits - editsBeforeHostRedo,
     errors,
   };
   await page.close();
@@ -3448,6 +3465,11 @@ check(
     r.webviewHistory.forwardedAfterButtonUndo === 0 &&
     r.webviewHistory.afterInputUndo === "第一行内容\n远端" &&
     r.webviewHistory.forwardedAfterInputUndo === 0 &&
+    r.webviewHistory.afterHostRedo === "ab第一行内容\n远端" &&
+    r.webviewHistory.hostRedoEdit?.text === "ab第一行内容\n远端" &&
+    r.webviewHistory.afterHostUndo === "第一行内容\n远端" &&
+    r.webviewHistory.hostUndoEdit?.text === "第一行内容\n远端" &&
+    r.webviewHistory.hostHistoryEdits === 2 &&
     r.webviewHistory.errors.length === 0,
   JSON.stringify(r.webviewHistory),
 );

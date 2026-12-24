@@ -14,7 +14,7 @@
 - CodeMirror 6 + Lezer Markdown：Live Preview（渲染态、光标进入显源码）与源码模式一键切换，支持页面缩放、固定/自适应宽度与左/中/右对齐
 - 行内：粗体 / 斜体 / 删除线 / 行内代码 / 链接 / 高亮 / 上下标（GFM `~x~` `^x^` 与 `<sub>` `<sup>`）/ 行内公式（KaTeX 懒加载）
 - 块级：标题、引用、有序 / 无序 / 任务列表、分割线、代码块（语言徽章菜单、行号开关、围栏隐藏与独立头部）、表格、块级公式、HTML 区块
-- 表格：常驻可编辑 widget，单元格就地编辑（按点击落光标 + 格内撤销栈）、Tab / Shift-Tab 换格、内联格式与公式渲染；行 / 列悬停握柄点击出专属菜单（插入 / 删除 / 列对齐）；右上角红色垃圾箱整表删除
+- 表格：常驻可编辑 widget，单元格就地编辑（按点击落光标，输入即时写回文档并统一走 CodeMirror 单一撤销栈）、Tab / Shift-Tab 换格、内联格式与公式渲染；紧跟表格且不含 `|` 的无空行普通文本行按段落渲染，不并入表格；行 / 列悬停握柄点击出专属菜单（插入 / 删除 / 列对齐）；右上角红色垃圾箱整表删除
 - 图形：内联 SVG 清洗与 Shadow DOM 隔离、引用 SVG 图片暗色反色、Mermaid 懒加载 + 缓存 + 主题跟随 + 错误回退；SVG / Mermaid / 图片共用放大预览窗口（缩放、平移、适应窗口）
 - 资源：粘贴 / 拖入图片自动落盘并插入相对路径；独立 Web 退化为 Blob
 - 导航：大纲（搜索过滤、全部折叠 / 展开、公式标题、滚动高亮跟随）、标题 slug 与锚点跳转 / 复制链接
@@ -23,7 +23,7 @@
 
 - 自定义编辑器 `mdviewer.markdownEditor`，命令：`Open with MDViewer`、`Open Source in New Tab`、`Set as Default Editor for Markdown`、`Restore VS Code Default Editor for Markdown`
 - 主题、排版跟随 VS Code（`editor.*` 含 `[markdown]` 覆盖，热更新）；独立 Web 跟随系统明暗
-- 双向增量同步（串行 `editQueue`）、撤销历史隔离、多编辑器广播、外部改写 / 写盘兜底刷新
+- 双向增量同步（串行 `editQueue`）、撤销历史隔离与宿主原生撤销转发 CM 单一历史栈、多编辑器广播、外部改写 / 写盘兜底刷新
 - 配置项：`mdviewer.defaultMode`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`、`mdviewer.imageSaveDir`、`mdviewer.codeLineNumbers`、`mdviewer.darkInvertSvg`
 - 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.2.6 为当前 Latest）
 

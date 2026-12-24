@@ -5,9 +5,9 @@
  * 并由既有桥接链路把增量同步给宿主。表格渲染层（live-preview 的 tableField）
  * 只消费这里导出的内联渲染函数，不参与任何写回。
  */
-import { redo, undo } from "@codemirror/commands";
+import { isolateHistory, redo, undo, undoDepth } from "@codemirror/commands";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import type { EditorState } from "@codemirror/state";
+import { type EditorState, StateEffect, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import type { EditorHost } from "./host";
@@ -15,6 +15,9 @@ import { findInlineMathInLine, renderMathInto } from "./math";
 import { isSafeExternalUrl } from "./protocol";
 
 export type Align = "left" | "center" | "right";
+
+/** 触发表格 widget 重新扫描（提交 / 取消编辑后强制刷新装饰，避免复用过期 DOM） */
+export const refreshTablesEffect = StateEffect.define<null>();
 
 /* ---------------- 单元格内联格式渲染 ---------------- */
 
@@ -200,6 +203,15 @@ function splitTableRow(raw: string, base: number): TableCell[] {
   });
 }
 
+/** 该行是否含有表格列分隔符 `|`（未转义、且不在行内公式内） */
+function hasCellSeparator(raw: string): boolean {
+  const math = inlineMathRanges(raw);
+  for (let i = 0; i < raw.length; i++) {
+    if (isCellSeparatorAt(raw, i, math)) return true;
+  }
+  return false;
+}
+
 function alignsOfRow(cells: TableCell[]): Align[] {
   return cells
     .map((c) => c.text)
@@ -213,27 +225,32 @@ function parseTableModel(state: EditorState, node: SyntaxNode): TableModel | nul
   const rows: TableRow[] = [];
   let aligns: Align[] = [];
   let delimiterLine = 0;
+  let endLine = 0;
   for (let child = node.firstChild; child; child = child.nextSibling) {
     if (child.name === "TableHeader" || child.name === "TableRow") {
       const rawLine = state.sliceDoc(child.from, child.to).replace(/\r?\n$/, "");
-      // 按未转义管道符切分：兼容省略首尾 `|` 的表格与全空单元格；
-      // Lezer 的 TableRow 也可能覆盖紧跟表格、没有空行分隔的普通文本行，这里保留其文本为单单元格。
+      // Lezer 的 GFM 表格会把紧跟表格、没有空行分隔的普通文本行也并入 TableRow（单格）。
+      // 这虽然符合 cmark-gfm 的宽松规则，但普通文本被吸进表格里很容易让人困惑：
+      // 这里约定数据行必须至少含一个未转义（且不在公式内）的列分隔符 `|`，
+      // 否则视为表格结束，后面的行按普通段落交给 Markdown 其余渲染链处理。
+      if (child.name === "TableRow" && !hasCellSeparator(rawLine)) break;
+      // 按未转义管道符切分：兼容省略首尾 `|` 的表格与全空单元格
       rows.push({
         line: state.doc.lineAt(child.from).number,
         cells: splitTableRow(rawLine, child.from),
       });
+      endLine = rows[rows.length - 1].line;
     } else if (child.name === "TableDelimiter" && !delimiterLine) {
       delimiterLine = state.doc.lineAt(child.from).number;
       const raw = state.sliceDoc(child.from, child.to).replace(/\r?\n$/, "");
       aligns = alignsOfRow(splitTableRow(raw, child.from));
+      endLine = delimiterLine;
     }
   }
   if (!rows.length || !delimiterLine) return null;
-  const firstLn = state.doc.lineAt(node.from).number;
-  const lastLn = state.doc.lineAt(Math.max(node.from, node.to - 1)).number;
   return {
-    from: state.doc.line(firstLn).from,
-    to: state.doc.line(lastLn).to,
+    from: state.doc.line(rows[0].line).from,
+    to: state.doc.line(endLine).to,
     rows,
     aligns,
     delimiterLine,
@@ -245,12 +262,14 @@ function parseTableModel(state: EditorState, node: SyntaxNode): TableModel | nul
 export function parseTableBlock(
   state: EditorState,
   node: SyntaxNode,
-): { rows: string[][]; aligns: Align[] } {
+): { rows: string[][]; aligns: Align[]; from: number; to: number } {
   const model = parseTableModel(state, node);
-  if (!model) return { rows: [], aligns: [] };
+  if (!model) return { rows: [], aligns: [], from: 0, to: 0 };
   return {
     rows: model.rows.map((r) => r.cells.map((c) => c.text)),
     aligns: model.aligns,
+    from: model.from,
+    to: model.to,
   };
 }
 
@@ -258,7 +277,11 @@ export function parseTableBlock(
 export function tableAt(state: EditorState, pos: number): TableModel | null {
   let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1);
   while (node && node.name !== "Table") node = node.parent;
-  return node ? parseTableModel(state, node) : null;
+  if (!node) return null;
+  const model = parseTableModel(state, node);
+  // 语法树可能把紧跟表格的普通文本行也包在 Table 节点里，但模型已截断到实际表格末行
+  if (!model || pos < model.from || pos > model.to) return null;
+  return model;
 }
 
 /** 定位光标所在单元格；落在分隔行 / 管道符上时退化为同行最近的格 */
@@ -319,13 +342,128 @@ interface ActiveCellEdit extends CellCoord {
   td: HTMLElement;
   tableEl: HTMLElement;
   editor: HTMLElement;
+  /** 进入编辑时单元格原始左右空白（提交时还原，保持表格对齐） */
+  padBefore: string;
+  padAfter: string;
+  /** 进入编辑时的 CodeMirror 撤销深度（Esc 取消时只回退本次会话的历史） */
+  startUndoDepth: number;
+  /** 进入编辑时的表格行列数：撤销到结构变化时结束编辑态 */
+  shapeRows: number;
+  shapeCols: number;
+  /** 下次输入是否以历史边界与之前的事件隔离 */
+  isolateNext: boolean;
   cleanup: () => void;
 }
 
-/** 当前正在编辑的单元格；编辑期间不 dispatch，只在提交时写回源码，避免 widget 重建打断输入 */
+/** 当前正在编辑的单元格；编辑期间逐次输入直接写入 CM 文档，历史统一由 CM history 管理 */
 let activeCellEdit: ActiveCellEdit | null = null;
+/** 本次更新是单元格输入自己派发的，更新监听不应反向重写编辑框 DOM（会打断光标 / IME） */
+let applyingCellInput = false;
 /** 最近编辑/点击的单元格，供命令定位目标表格（表格常驻渲染时光标不在源码里） */
 let lastCell: CellCoord | null = null;
+
+/** 是否正在就地编辑表格单元格（供快捷键 / 宿主命令判断焦点归属） */
+export function isEditingTableCell(): boolean {
+  return activeCellEdit !== null;
+}
+
+/** 单元格输入不允许换行（会破坏表结构），统一把换行折成空格 */
+function normalizeCellInput(text: string): string {
+  return text.replace(/\r\n?|\n/g, " ");
+}
+
+/** 文档里的转义管道符还原为编辑框里的裸文本（与 escapeCellText 互逆） */
+function unescapeCellText(text: string): string {
+  return text.replace(/\\\|/g, "|");
+}
+
+/**
+ * 文档更新（撤销 / 重做 / 外部同步）后，把编辑框内容对齐到文档真值。
+ * 仅当文档里的目标格内容真的变了才重写 DOM，并尽量把光标映射到等价位置。
+ */
+function syncActiveCellFromDoc(view: EditorView): void {
+  const edit = activeCellEdit;
+  if (!edit || applyingCellInput) return;
+  const found = cellAt(view.state, { from: edit.from, row: edit.row, col: edit.col });
+  if (!found?.model) {
+    endActiveCellEditSilently(edit);
+    return;
+  }
+  if (found.model.rows.length !== edit.shapeRows || found.model.columns !== edit.shapeCols) {
+    endActiveCellEditSilently(edit);
+    return;
+  }
+  if (!edit.editor.isConnected) {
+    endActiveCellEditSilently(edit);
+    return;
+  }
+  const newText = unescapeCellText(found.cell.text);
+  const oldText = edit.editor.textContent ?? "";
+  if (newText === oldText) return;
+  const caret = getEditorCaret(edit.editor);
+  edit.editor.textContent = newText;
+  setEditorCaret(edit.editor, mapCaretOffset(oldText, newText, caret));
+  // 撤销 / 外部改动后，下一次输入应与已有历史事件隔离
+  edit.isolateNext = true;
+}
+
+/** 表格结构已被撤销 / 删除：静默拆除编辑框，不改文档 */
+function endActiveCellEditSilently(edit: ActiveCellEdit): void {
+  if (activeCellEdit !== edit) return;
+  activeCellEdit = null;
+  edit.cleanup();
+  edit.td.classList.remove("cm-md-table-cell-editing");
+}
+
+/** 外部（含撤销/重做）改动文档后同步编辑框内容；注册到编辑器扩展里 */
+export const tableCellEditSync = EditorView.updateListener.of((u) => {
+  if (u.docChanged) syncActiveCellFromDoc(u.view);
+});
+
+/**
+ * 表格 widget 就地更新（WidgetType.updateDOM）：
+ * 单元格编辑期间逐次输入会改变文档 → 新 widget 内容与旧 DOM 不同，但必须保留
+ * 正在输入的可编辑节点（不丢焦点与输入法合成）。这里只允许「当前正在编辑且确实
+ * 包含活动编辑框」的旧 DOM 复用，更新其它单元格的渲染内容与对齐样式，
+ * 活动编辑格保持原样；其余情况返回 false 让 CodeMirror 重建 DOM。
+ *
+ * 注意不能让 TableWidget.eq 对内容差异返回 true：CodeMirror 假定 eq 成立的 widget
+ * 可互换，会复用缓存里旧的 DOM（曾导致撤销后表格仍显示旧文本，点击才刷新）。
+ */
+export function updateEditingTableDom(
+  dom: HTMLElement,
+  view: EditorView,
+  from: number,
+  rows: string[][],
+  aligns: Align[],
+): boolean {
+  const edit = activeCellEdit;
+  if (!edit || edit.from !== from || !dom.contains(edit.editor)) return false;
+  const tableEl = dom.querySelector<HTMLTableElement>(".cm-md-table");
+  if (!tableEl || edit.tableEl !== tableEl) return false;
+  if (rows.length !== edit.shapeRows || tableEl.rows.length !== rows.length) return false;
+  const cols = rows.reduce((n, r) => Math.max(n, r.length), 0);
+  if (cols !== edit.shapeCols) return false;
+  for (let r = 0; r < rows.length; r++) {
+    const tr = tableEl.rows[r];
+    if (!tr || tr.cells.length !== rows[r].length) return false;
+  }
+  for (let r = 0; r < rows.length; r++) {
+    const tr = tableEl.rows[r];
+    for (let c = 0; c < rows[r].length; c++) {
+      const cell = tr.cells[c] as HTMLElement;
+      const align = aligns[c];
+      if (align) cell.style.textAlign = align;
+      else cell.style.removeProperty("text-align");
+      // 活动编辑格保持原样：里面的 contenteditable 节点、焦点与输入法合成不能被打断
+      if (r === edit.row && c === edit.col) continue;
+      cell.replaceChildren();
+      renderTableInline(cell, rows[r][c].trim());
+      mountTableHandles(cell, view, tableEl, r, c);
+    }
+  }
+  return true;
+}
 
 function cellAt(state: EditorState, coord: CellCoord) {
   const model =
@@ -346,51 +484,76 @@ function escapeCellText(text: string): string {
   return out;
 }
 
-/** 提交当前单元格编辑：纯文本写回源码，返回提交的坐标 */
+/**
+ * 提交当前单元格编辑：把最终文本规范化写回源码，返回提交的坐标。
+ * 编辑期间每次输入都已写入文档，这里通常只需恢复单元格原始左右空白并刷新渲染装饰，
+ * 规范化不进入撤销历史（避免按一次 Ctrl+Z 只撤销空白整理）。
+ */
 export function commitActiveTableCell(view: EditorView): CellCoord | null {
   if (!activeCellEdit) return lastCell;
-  const { td, tableEl, editor, from, row, col, cleanup } = activeCellEdit;
+  const edit = activeCellEdit;
   activeCellEdit = null;
-  cleanup();
+  edit.cleanup();
+  const { td, tableEl, editor, from, row, col } = edit;
   td.classList.remove("cm-md-table-cell-editing");
-  const text = (editor.textContent ?? "").trim();
+  const text = normalizeCellInput(editor.textContent ?? "").trim();
   const found = cellAt(view.state, { from, row, col });
-  // 先把该格恢复为渲染态（含行/列握柄），避免 widget 重建前 DOM 里残留多个 editor
-  td.replaceChildren();
-  renderTableInline(td, found?.cell.text ?? text);
-  mountTableHandles(td, view, tableEl, row, col);
   if (!found) {
+    td.replaceChildren();
     lastCell = { from, row, col };
     return lastCell;
   }
-  // 只替换 trim 后的内容区间，保留单元格原有的对齐空格
-  const insert = escapeCellText(text);
-  view.dispatch({
-    changes: { from: found.cell.from, to: found.cell.to, insert },
-    scrollIntoView: false,
-  });
+  // 还原进入编辑时的单元格左右空白：只替换原始内容区间，保持表格原有对齐空格
+  const insert = `${edit.padBefore}${escapeCellText(text)}${edit.padAfter}`;
+  const currentRaw = view.state.sliceDoc(found.cell.rawFrom, found.cell.rawTo);
+  if (currentRaw !== insert) {
+    view.dispatch({
+      changes: { from: found.cell.rawFrom, to: found.cell.rawTo, insert },
+      scrollIntoView: false,
+      annotations: Transaction.addToHistory.of(false),
+    });
+  }
+  // 强制表格装饰重扫，避免旧 widget 行数据与已改文本不一致带来的过期 DOM 复用
+  view.dispatch({ effects: refreshTablesEffect.of(null) });
+  // 若装饰被复用（文本与旧 widget 一致），手动把该格恢复为渲染态（含行/列握柄）
+  if (td.isConnected) {
+    const rendered = cellAt(view.state, { from, row, col })?.cell.text ?? text;
+    td.replaceChildren();
+    renderTableInline(td, rendered);
+    mountTableHandles(td, view, tableEl, row, col);
+  }
   lastCell = { from, row, col };
   return lastCell;
 }
 
-/** 取消编辑，恢复渲染态（不写回） */
+/**
+ * 取消编辑（Esc）：用 CodeMirror 历史把本次会话的输入逐组撤销回进入编辑时的状态，
+ * 再恢复渲染态。没有本次会话历史时不碰文档。
+ */
 export function cancelActiveTableCell(view: EditorView): void {
   if (!activeCellEdit) return;
-  const { td, tableEl, from, row, col, cleanup } = activeCellEdit;
+  const edit = activeCellEdit;
   activeCellEdit = null;
+  const { td, tableEl, from, row, col, cleanup } = edit;
   cleanup();
   td.classList.remove("cm-md-table-cell-editing");
+  let guard = 0;
+  while (undoDepth(view.state) > edit.startUndoDepth && guard++ < 200) {
+    if (!undo(view)) break;
+  }
   const found = cellAt(view.state, { from, row, col });
-  td.replaceChildren();
-  renderTableInline(td, found?.cell.text ?? "");
-  mountTableHandles(td, view, tableEl, row, col);
+  if (td.isConnected) {
+    td.replaceChildren();
+    renderTableInline(td, found?.cell.text ?? "");
+    mountTableHandles(td, view, tableEl, row, col);
+  }
 }
 
 function editorTextLength(editor: HTMLElement): number {
   return (editor.textContent ?? "").length;
 }
 
-/** 读取编辑器内选区的字符偏移（仅纯文本编辑框，用于本地撤销栈恢复光标） */
+/** 读取编辑器内选区的字符偏移（用于撤销/重做后恢复光标） */
 function getEditorCaret(editor: HTMLElement): number {
   const sel = window.getSelection();
   if (!sel || sel.rangeCount === 0) return editorTextLength(editor);
@@ -403,6 +566,27 @@ function getEditorCaret(editor: HTMLElement): number {
     offset += node.childNodes[i].textContent?.length ?? 0;
   }
   return offset;
+}
+
+/** 把光标偏移从旧文本映射到新文本（最小差异区间之外保持相对位置） */
+function mapCaretOffset(oldText: string, newText: string, caret: number): number {
+  if (oldText === newText) return caret;
+  let start = 0;
+  const maxStart = Math.min(oldText.length, newText.length);
+  while (start < maxStart && oldText.charCodeAt(start) === newText.charCodeAt(start)) start++;
+  let endOld = oldText.length;
+  let endNew = newText.length;
+  while (
+    endOld > start &&
+    endNew > start &&
+    oldText.charCodeAt(endOld - 1) === newText.charCodeAt(endNew - 1)
+  ) {
+    endOld--;
+    endNew--;
+  }
+  if (caret <= start) return caret;
+  if (caret >= endOld) return caret + (endNew - endOld);
+  return endNew;
 }
 
 /** 把光标放到编辑器文本的指定偏移处（越界时自动夹到两端） */
@@ -420,6 +604,32 @@ function setEditorCaret(editor: HTMLElement, offset: number): void {
   range.collapse(true);
   sel.removeAllRanges();
   sel.addRange(range);
+}
+
+/**
+ * 把编辑框当前文本以 CM transaction 写回单元格：编辑期间文档即真值，
+ * 撤销 / 重做 / 提交全部走同一条 CodeMirror 历史，不再维护独立快照栈。
+ */
+function dispatchActiveCellInput(view: EditorView, edit: ActiveCellEdit): void {
+  const raw = normalizeCellInput(edit.editor.textContent ?? "").trim();
+  const found = cellAt(view.state, { from: edit.from, row: edit.row, col: edit.col });
+  if (!found) return;
+  const insert = escapeCellText(raw);
+  if (insert === found.cell.text) return;
+  applyingCellInput = true;
+  try {
+    view.dispatch({
+      changes: { from: found.cell.from, to: found.cell.to, insert },
+      scrollIntoView: false,
+      annotations: [
+        Transaction.userEvent.of("input.type"),
+        ...(edit.isolateNext ? [isolateHistory.of("before")] : []),
+      ],
+    });
+    edit.isolateNext = false;
+  } finally {
+    applyingCellInput = false;
+  }
 }
 
 /** 按点击坐标计算光标在编辑器文本中的位置；拿不到坐标时返回 null（回退到末尾） */
@@ -449,7 +659,10 @@ function caretOffsetFromPoint(editor: HTMLElement, x: number, y: number): number
   return null;
 }
 
-/** 让单元格进入就地编辑：显示 Markdown 源码，Enter/blur 提交，Esc 取消，Tab 换格 */
+/**
+ * 进入单元格就地编辑：显示 Markdown 源码，Enter/blur 提交，Esc 取消（撤销本次会话），Tab 换格。
+ * 输入即时写回 CM 文档，撤销 / 重做统一由 CM 历史处理（单一历史栈）。
+ */
 export function editTableCell(
   view: EditorView,
   td: HTMLElement,
@@ -464,30 +677,23 @@ export function editTableCell(
   if (!found) return;
   lastCell = { from, row, col };
 
+  // 记录原始左右空白：提交时还原，避免逐次输入产生的临时空格破坏对齐
+  const rawCell = view.state.sliceDoc(found.cell.rawFrom, found.cell.rawTo);
+  const trimmedRaw = rawCell.trim();
+  const padBefore = trimmedRaw ? rawCell.slice(0, rawCell.indexOf(trimmedRaw)) : rawCell;
+  const padAfter = trimmedRaw ? rawCell.slice(rawCell.indexOf(trimmedRaw) + trimmedRaw.length) : "";
+
   const editor = document.createElement("div");
   editor.className = "cm-md-table-cell-editor";
   editor.setAttribute("contenteditable", "plaintext-only");
-  const initialText = found.cell.text;
+  const initialText = unescapeCellText(found.cell.text);
   editor.textContent = initialText;
   td.classList.add("cm-md-table-cell-editing");
   td.replaceChildren(editor);
 
-  // 就地编辑自带的撤销栈：输入期间不提交源码，CodeMirror 的撤销历史覆盖不到未提交文本
-  type Snapshot = { text: string; caret: number };
   let composing = false;
-  const undoStack: Snapshot[] = [];
-  const redoStack: Snapshot[] = [];
-  let current: Snapshot = { text: initialText, caret: initialText.length };
-  const restore = (snap: Snapshot) => {
-    editor.textContent = snap.text;
-    setEditorCaret(editor, snap.caret);
-  };
-  const record = () => {
-    const text = editor.textContent ?? "";
-    if (text === current.text) return;
-    undoStack.push(current);
-    current = { text, caret: getEditorCaret(editor) };
-    redoStack.length = 0;
+  const pushInput = () => {
+    if (activeCellEdit) dispatchActiveCellInput(view, activeCellEdit);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -500,27 +706,10 @@ export function editTableCell(
       const isY = e.code === "KeyY" || key === "y";
       if (isZ || isY) {
         e.preventDefault();
-        if (isY || e.shiftKey) {
-          if (redoStack.length) {
-            undoStack.push(current);
-            current = redoStack.pop() as Snapshot;
-            restore(current);
-          } else {
-            // 编辑框内没有可重做的内容：退回 CodeMirror 历史
-            cancelActiveTableCell(view);
-            view.focus();
-            redo(view);
-          }
-        } else if (undoStack.length) {
-          redoStack.push(current);
-          current = undoStack.pop() as Snapshot;
-          restore(current);
-        } else {
-          // 编辑框内没有可撤销的内容：取消编辑并把撤销交还 CodeMirror
-          cancelActiveTableCell(view);
-          view.focus();
-          undo(view);
-        }
+        const isRedo = isY || e.shiftKey;
+        // 单一历史栈：格内撤销 / 重做直接走 CM 历史；文档变化由 tableCellEditSync 同步回编辑框
+        const changed = isRedo ? redo(view) : undo(view);
+        if (changed && !activeCellEdit) view.focus();
         return;
       }
     }
@@ -544,11 +733,11 @@ export function editTableCell(
   };
   const onCompositionEnd = () => {
     composing = false;
-    record();
+    pushInput();
   };
   const onInput = (e: Event) => {
     if (composing || (e as InputEvent).isComposing) return;
-    record();
+    pushInput();
   };
   editor.addEventListener("keydown", onKeyDown);
   editor.addEventListener("blur", onBlur);
@@ -562,6 +751,12 @@ export function editTableCell(
     td,
     tableEl,
     editor,
+    padBefore,
+    padAfter,
+    startUndoDepth: undoDepth(view.state),
+    shapeRows: found.model!.rows.length,
+    shapeCols: found.model!.columns,
+    isolateNext: true,
     cleanup() {
       editor.removeEventListener("keydown", onKeyDown);
       editor.removeEventListener("blur", onBlur);
@@ -575,7 +770,6 @@ export function editTableCell(
   // Tab 换格时落到文本末尾，继续输入即可追加。
   const caret = point ? caretOffsetFromPoint(editor, point.x, point.y) : null;
   setEditorCaret(editor, caret ?? initialText.length);
-  current = { text: initialText, caret: getEditorCaret(editor) };
 }
 
 /** 编辑态下的 Tab / Shift-Tab：在同一张表的单元格间循环 */

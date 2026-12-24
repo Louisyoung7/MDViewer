@@ -18,13 +18,41 @@ describe("表格解析", () => {
     expect(model?.rows[2]?.cells.map((c) => c.text)).toEqual(["3", "4"]);
   });
 
-  it("兼容省略首尾管道符与紧跟的普通文本行", () => {
+  it("兼容省略首尾管道符；紧跟表格且不含管道符的普通文本行不并入表格", () => {
     const doc = ["A | B", "--- | ---", "1 | 2", "next paragraph"].join("\n");
     const state = createMarkdownState(doc);
     const model = tableAt(state, 1);
     expect(model?.rows[0]?.cells.map((c) => c.text)).toEqual(["A", "B"]);
     expect(model?.rows[1]?.cells.map((c) => c.text)).toEqual(["1", "2"]);
-    expect(model?.rows[2]?.cells[0]?.text).toBe("next paragraph");
+    // 普通文本行不算表格行，也不被纳入表格区间
+    expect(model?.rows).toHaveLength(2);
+    expect(model?.to).toBe(state.doc.line(3).to);
+    expect(tableAt(state, state.doc.line(4).from)).toBeNull();
+    expect(tableAt(state, state.doc.length)).toBeNull();
+  });
+
+  it("无空行紧跟的普通文本行不渲染成表格数据行", () => {
+    const doc = [
+      "| 姓名 | 年龄 | 城市 | 职业 |",
+      "| --- | --- | --- | --- |",
+      "| 张伟 | 28 | 北京 | 工程师 |",
+      "| 李娜 | 34 | 上海 | 设计师 |",
+      "asdas",
+    ].join("\n");
+    const state = createMarkdownState(doc);
+    const model = tablesOf(state)[0];
+    expect(model?.rows).toHaveLength(3);
+    expect(model?.rows.flatMap((r) => r.cells.map((c) => c.text))).not.toContain("asdas");
+    expect(model?.to).toBe(state.doc.line(4).to);
+    expect(tableAt(state, doc.indexOf("asdas"))).toBeNull();
+  });
+
+  it("普通文本行补上管道符后重新成为表格行", () => {
+    const doc = ["| A | B |", "| --- | --- |", "| 1 | 2 |", "3 | 4"].join("\n");
+    const state = createMarkdownState(doc);
+    const model = tableAt(state, 1);
+    expect(model?.rows).toHaveLength(3);
+    expect(model?.rows[2]?.cells.map((c) => c.text)).toEqual(["3", "4"]);
   });
 
   it("行内公式中的管道符（绝对值）不作为列分隔符", () => {
@@ -133,6 +161,14 @@ describe("删除整张表格", () => {
     v.dispatch({ selection: { anchor: doc.indexOf("| A |") + 1 } });
     expect(deleteTable(v)).toBe(true);
     expect(v.state.doc.toString()).toBe("前文\n\n后文");
+  });
+
+  it("删除表格不会连带删掉紧跟的无管道符普通文本行", () => {
+    const doc = ["| A | B |", "| --- | --- |", "| 1 | 2 |", "asdas"].join("\n");
+    const v = mount(doc);
+    v.dispatch({ selection: { anchor: 1 } });
+    expect(deleteTable(v)).toBe(true);
+    expect(v.state.doc.toString()).toBe("asdas");
   });
 
   it("表格位于文首 / 文末 / 全文时也能干净删除", () => {
