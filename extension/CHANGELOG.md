@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.2.8
+
+### 修复
+
+- **兼容 MathJax / wasysym 的 `\circled{...}` 宏**：DSP / 信号处理笔记中常见的圆周卷积 `$x(n)\circled{+}h(n)$`、带圈数字 `\circled{5}` / `\circled{8}` 此前因 KaTeX 无此命令而抛 `Undefined control sequence`，整条公式回退显示带波浪线的源码；现给 KaTeX 补等价宏 `\circled` → `\textcircled{#1}`，行内与块级公式均正常渲染，不影响原有公式错误回退行为。新增 `verify-vscode-webview.mjs` 的 `mathjaxCircled` 回归用例。
+- 说明：若表格本身不符合 GFM 规范（分隔行列数与表头不一致、单元格内绝对值 `|z|` 的裸 `|` 未转义），仍会按标准 GFM 渲染为普通段落；建议将绝对值写作 `\lvert z\rvert` 或 `\|z\|`，并保证分隔行列数与表头一致。
+
 ## 0.2.7
 
 ### 改进与修复
