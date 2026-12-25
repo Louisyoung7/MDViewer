@@ -1010,6 +1010,8 @@ const report = {};
     closeInline: "$$\na = b $$ \\tag{1}",
     textWithCircledDigit:
       "$$\n\nT_s=\\frac{1}{R_B}=\\frac{1}{2000}=0.5\\ \\text{ms}\\qquad\\text{公式①}\n\n$$",
+    // MathJax / wasysym 的 \circled{...}（圆周卷积、带圈数字）应兼容渲染，不报错回退
+    mathjaxCircled: "圆周卷积\n\n$x(n)\\circled{+}h(n)$\n\n$$y(n)=x(n)\\circled{8}h(n)$$",
     quoted: "> $$\n> a = b\n> $$",
     unclosed: "$$\na = b\n\n正文\n\n# 下一节\n",
   })) {
@@ -1024,6 +1026,7 @@ const report = {};
     mathVariants[name] = await page.evaluate(() => ({
       blocks: document.querySelectorAll(".cm-md-math-block").length,
       katex: document.querySelectorAll(".cm-md-math-block .katex").length,
+      inlineKatex: document.querySelectorAll(".cm-md-math-inline .katex").length,
       errors: document.querySelectorAll(".cm-md-math-error").length,
     }));
   }
@@ -3582,6 +3585,12 @@ for (const [name, value] of Object.entries(r.math.mathVariants)) {
     check(
       "公式边界 unclosed",
       value.blocks === 0 && value.katex === 0 && value.errors === 0,
+      JSON.stringify(value),
+    );
+  } else if (name === "mathjaxCircled") {
+    check(
+      "公式边界 mathjaxCircled",
+      value.blocks === 1 && value.katex === 1 && value.inlineKatex === 1 && value.errors === 0,
       JSON.stringify(value),
     );
   } else {

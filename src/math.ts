@@ -34,6 +34,9 @@ const katexRenderer = new LazyRenderer<MathInput, KatexModule>({
       strict: "ignore",
       trust: false,
       output: "htmlAndMathml",
+      // MathJax / wasysym 的 \circled{...}（圆周卷积、带圈数字等）在 DSP 笔记里很常见，
+      // KaTeX 无此命令，补一个等价宏避免整条公式报错回退成源码。
+      macros: { "\\circled": "\\textcircled{#1}" },
     }),
 });
 
