@@ -1,0 +1,5 @@
+# 统一按 LF 检出：Biome 默认按 LF 格式化，Windows 上以 CRLF 检出会让 npm run lint 整片报红。
+*.ts    text eol=lf
+*.mjs   text eol=lf
+*.css   text eol=lf
+*.json  text eol=lf

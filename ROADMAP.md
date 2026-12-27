@@ -1,9 +1,10 @@
 # MDViewer 路线图与块交互设计
 
-> 当前版本：`0.2.6` · 文档更新：2026-12-23
+> 当前版本：`0.2.9` · 文档更新：2026-12-27
 > 状态：`[x]` 已完成 · `[~]` 进行中 · `[ ]` 待做 · `[—]` 已移出范围
 > 本文档分两部分：**路线图**（第一、二、四节）与 **块操作手柄设计方案**（第三节，借鉴飞书块级交互）。
 > 每完成一项：补齐对应 `scripts/verify-*.mjs` / `tests/*.test.ts` 用例 → 跑全量验证 → 更新第六节提交记录。
+> 本版基于对 0.2.9 代码库的实测核对（构建体积、依赖引用、测试基线）重写，不再沿用上一版的估算值。
 
 ---
 
@@ -18,19 +19,32 @@
 - 图形：内联 SVG 清洗与 Shadow DOM 隔离、引用 SVG 图片暗色反色、Mermaid 懒加载 + 缓存 + 主题跟随 + 错误回退；SVG / Mermaid / 图片共用放大预览窗口（缩放、平移、适应窗口）
 - 资源：粘贴 / 拖入图片自动落盘并插入相对路径；独立 Web 退化为 Blob
 - 导航：大纲（搜索过滤、全部折叠 / 展开、公式标题、滚动高亮跟随）、标题 slug 与锚点跳转 / 复制链接
+- 搜索：`@codemirror/search` 面板已接入并按主题着色（`src/theme.ts` 的 `.cm-search`），`highlightSelectionMatches()` 已启用
+
+### 协议与可靠性（0.2.7 – 0.2.9 新增）
+
+- **换行符归一化**：宿主 → webview 统一转 LF 后下发，webview → 宿主按文档自身 EOL 换算偏移与插入文本；CRLF 文档恢复增量编辑，文件换行符保持原样（`src/protocol.ts` + `extension/src/markdownEditorProvider.ts`）
+- **单一撤销历史**：表格单元格编辑取消本地快照栈，输入逐次写回文档并进入 CodeMirror 历史；宿主菜单 / 命令触发的原生撤销 / 重做经 `history` 消息转发给活动 webview 的 CM 历史执行，宿主 `WorkspaceEdit` 栈不再与 CM 分叉
+- **表格编辑期不重建 DOM**：通过 `WidgetType.updateDOM` 就地更新其它单元格，保留正在输入的可编辑节点，焦点与输入法合成不丢失
+- **公式边界判定**：公式区间内的 `*` / `=` 不再被解析为强调 / setext 标题；公式块内的假标题不进大纲、锚点与标题样式
+- **公式宏兼容**：补 `\circled` → `\textcircled{#1}` 等价宏，兼容 MathJax / wasysym 写法
+- **外部改写兜底**：文档变更事件之外增加文件监听，外部程序直接写盘也能对齐（文档有未保存修改时不覆盖）
 
 ### VS Code 扩展与宿主集成
 
 - 自定义编辑器 `mdviewer.markdownEditor`，命令：`Open with MDViewer`、`Open Source in New Tab`、`Set as Default Editor for Markdown`、`Restore VS Code Default Editor for Markdown`
 - 主题、排版跟随 VS Code（`editor.*` 含 `[markdown]` 覆盖，热更新）；独立 Web 跟随系统明暗
 - 双向增量同步（串行 `editQueue`）、撤销历史隔离与宿主原生撤销转发 CM 单一历史栈、多编辑器广播、外部改写 / 写盘兜底刷新
-- 配置项：`mdviewer.defaultMode`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`、`mdviewer.imageSaveDir`、`mdviewer.codeLineNumbers`、`mdviewer.darkInvertSvg`
-- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.2.6 为当前 Latest）
+- 配置项：`mdviewer.defaultMode`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`、`mdviewer.imageSaveDir`、`mdviewer.codeLineNumbers`、`mdviewer.darkInvertSvg`（共 7 项，与 `extension/package.json` 一致）
+- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.2.9 为当前 Latest）
 
-### 质量与工程
+### 质量与工程（0.2.9 实测基线）
 
 - Biome lint + 两侧 `tsc --noEmit` + Vitest 单测 + Playwright E2E（`verify-ui / layout / resize / outline / svg / vscode-webview / extension`）+ `bench.mjs` 基准
-- `.workbuddy/memory/` 记录每次改动与踩坑
+- **Lint（Biome）**：全绿（Windows / ubuntu 一致）——`.gitattributes` 已把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，与 Biome 默认的 LF 格式化对齐
+- **单测**：16 个测试文件 / 99 条用例，全绿
+- **E2E**：7 个脚本共 **300 条断言全绿**（ui 78 / layout 27 / resize 16 / outline 14 / svg 9 / vscode-webview 74 / extension 82）；路径断言已改为与分隔符无关的比较。另有一条**偶发**红（持久化光标断言，约一半概率在链式连跑时复现）→ 见 A5
+- `.workbuddy/` 已列入 `.gitignore`（仅本地留存），对外记录以 `extension/CHANGELOG.md` 与 git log 为准
 
 ---
 
@@ -38,12 +52,14 @@
 
 | 优先级 | 编号 | 事项 | 状态 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
+| 紧急 | A0 | **修复 Windows 本地 `npm test` 红灯** | `[x]` | 已完成：新增 `.gitattributes` 固定 LF 检出 + 路径断言改为与分隔符无关的比较；全量 `npm test` 在 Windows 与 ubuntu 均全绿 |
 | 近期 | A1 | **块操作手柄（借鉴飞书）** | `[ ]` | 见第三节；先做 P1 点击菜单，拖拽放 P3 |
-| 近期 | A2 | 设置面板 | `[ ]` | 独立 Web 走 `localStorage`，VS Code 走 `contributes.configuration` 热更新 |
-| 近期 | A3 | 快捷键与文本补全 | `[ ]` | 移动 / 复制 / 删行、标题级别、自动配对；与 A1 的键盘移动对齐 |
-| 近期 | A4 | 搜索替换升级 | `[ ]` | 面板主题统一、替换全部 / 正则 / 全词 / 计数、Live 下匹配不被遮挡 |
-| 中期 | B1 | 首屏瘦身 | `[ ]` | 替换 `@codemirror/language-data` 全量解析器，常用语言内置 + 其余懒加载 |
-| 中期 | B2 | 回归与基准扩展 | `[ ]` | 万行文档、超长单行、多表格、大量公式 / 图形基准；手工验收清单 |
+| 近期 | A2 | 设置面板 | `[ ]` | 宿主侧 7 项配置已热更新，缺的是独立 Web 与通用项的应用内面板 |
+| 近期 | A3 | 快捷键与文本补全 | `[ ]` | `autocompletion()` 已启用但无补全源；补移动 / 复制 / 删行、标题级别、自动配对 |
+| 近期 | A4 | 搜索替换升级 | `[ ]` | 面板已按主题着色；补替换全部 / 正则 / 全词 / 计数，并解决 Live 下匹配被遮挡 |
+| 近期 | A5 | 修复光标位置持久化偶发丢失 | `[ ]` | 链式跑 `npm run verify` 约一半概率红：持久化光标偶发被写成 0；与 A0 无关，需定位 `onCursor` 写入时序 |
+| 中期 | B1 | 首屏瘦身 | `[ ]` | **原定前提有误**（实测 language-data 注册表仅占入口 chunk 约 31 kB），改按实测拆解重定目标 |
+| 中期 | B2 | 回归与基准扩展 | `[ ]` | 万行文档、超长单行、多表格、大量公式 / 图形基准 + 真实文档回归集 |
 | 中期 | B3 | 多扩展横向压测与真实数据基准 | `[ ]` | 对比内置预览 / MPE / Vditor 等，同机隔离环境、可复现报告 |
 | 延后 | C1 | 块拖拽重排 | `[ ]` | 原第 17 项，并入手柄设计的 P3 |
 | 延后 | C2 | 思维导图视图 | `[ ]` | 基于标题与列表层级生成、可交互、可导出 |
@@ -58,7 +74,7 @@
 ### 3.1 背景
 
 - 旧实现：段落左侧悬停出现 `+`（下方插入空行）与 `⠿` 六点按钮（只有 `cursor: grab`，没有任何逻辑）。问题：`+` 与 Enter 新建行重复、`⠿` 是摆设，两个按钮占位且误导。
-- 处理（未发布）：删除 `index.html` 的 `#block-handle`、`src/main.ts` 的悬停定位与插入逻辑、`src/style.css` 的 `.block-handle` 样式、`EditorSettings.showBlockHandle` 及扩展配置项，回归测试改为断言其不存在。
+- 处理（0.2.6 已发布）：删除 `index.html` 的 `#block-handle`、`src/main.ts` 的悬停定位与插入逻辑、`src/style.css` 的 `.block-handle` 样式、`EditorSettings.showBlockHandle` 及扩展配置项，回归测试改为断言其不存在。
 - 目标：参考飞书，把左侧手柄做成 **块类型状态标签 + 操作入口（后续可扩展为拖拽把手）**，但只保留对纯 Markdown 文件有意义的操作。
 
 ### 3.2 对通用建议的修正（落地前提）
@@ -72,7 +88,7 @@
 ### 3.3 设计原则
 
 - **悬停只显形，点击才弹菜单**：鼠标划过不闪菜单；菜单打开期间手柄保持高亮，点外 / Esc / 滚动关闭。
-- **单一撤销事务**：所有块操作一次 `view.dispatch`，进入 CodeMirror 历史，自动走 VS Code 增量同步。
+- **单一撤销事务**：所有块操作一次 `view.dispatch`，进入 CodeMirror 历史，自动走 VS Code 增量同步。**与 0.2.7 之后的表格编辑保持同一条历史栈，不再引入任何本地快照栈。**
 - **菜单外壳复用**：沿用 `openTableMenu` 的定位、碰撞翻转、事件清理与 `.cm-md-table-menu` 样式体系（后续可抽公共 `popup-menu` 工具）。
 - **只列真实可执行的项**：不可用的操作置灰或隐藏，不展示占位菜单项。
 
@@ -106,7 +122,7 @@
 | 操作 | 行为 | 备注 |
 | :--- | :--- | :--- |
 | `转换为 ▸`（hover 子菜单） | 正文 / 标题 1 / 标题 2 / 标题 3 / 无序列表 / 有序列表 / 任务列表 / 引用 / 代码块 | 先剥离已有行首前缀（标题、列表、任务、引用），再套目标前缀；代码块用围栏整块包裹；表格、公式、HTML / SVG / Mermaid 块不提供该子菜单 |
-| `复制块` | 在当前块下方插入一份相同内容的副本（代码块含围栏） | 结果光标/视图保持在原块 |
+| `复制块` | 在当前块下方插入一份相同内容的副本（代码块含围栏） | 结果光标 / 视图保持在原块 |
 | `删除块` | 删除整个块并合并多余空行 | 单步可撤销；删除后光标落在相邻有效行 |
 
 > 旧 `+` 的“在下方插入”功能默认不做（Enter 已覆盖）；如后续有需求，再作为 P2 菜单项补上。
@@ -114,14 +130,16 @@
 **技术落点**
 
 - 新增 `src/block-menu.ts`：`detectBlockAt`（回退用行前缀正则，优先语法树 / 现有 field 区间）、`turnIntoBlock`、`duplicateBlock`、`deleteBlock`、`openBlockMenu`（DOM 菜单 + 事件清理，复用 `.cm-md-table-menu` 样式）。
-- `src/main.ts`：重新接入 hover 跟踪（`posAtCoords` → 行 → 块 → 手柄定位），点击手柄调 `openBlockMenu`；仅在 `showBlockHandle` 设置移除后的默认行为下始终可用，不再新增配置项除非有明确需求。
+- `src/main.ts`：重新接入 hover 跟踪（`posAtCoords` → 行 → 块 → 手柄定位），点击手柄调 `openBlockMenu`；不再新增配置项，除非有明确需求。
 - `src/style.css`：`.block-handle` 单按钮样式与激活态；如需抽公共菜单样式，和 `table.ts` 一起复用。
 - `src/table.ts`：不改行为；表格区域 hover 时不显示块手柄。
+- **与 0.2.7 的衔接**：块操作只发一条 `view.dispatch`，写入路径复用表格已统一的「即时写回 + `updateDOM` 原地刷新」约定，避免再次出现「撤销后表格仍显示旧文本」这类需要额外刷新事务的旧问题。
+- **与 0.2.9 的衔接**：宿主 / webview 两侧已按 LF 归一化，块操作自身不处理 EOL；CRLF 文档按现有协议边界下发即可。
 
 **验收**
 
 - `tests/block-menu.test.ts`（新增）：块识别（标题 / 段落 / 各类列表 / 多行引用 / 未闭合代码块 / 块级公式 / 表格不显示）；转换矩阵（正文↔标题↔列表↔引用↔代码块）；删除 / 复制边界（首行、末行、文档唯一块、代码块围栏成对删除）。
-- `scripts/verify-ui.mjs`：悬停出单按钮 → 点击出菜单且标题正确 → 转标题 2 → 复制块行数变化 → 删除块并可 `Ctrl+Z` 恢复；表格行不显块手柄；Esc / 点外关闭。
+- `scripts/verify-ui.mjs`：悬停出单按钮 → 点击出菜单且标题正确 → 转标题 2 → 复制块行数变化 → 删除块并可 `Ctrl+Z` 恢复；表格行不显块手柄；Esc / 点外关闭；**CRLF 文档中同样可编辑、撤销后无回灌**。
 - `scripts/verify-vscode-webview.mjs`：菜单操作经宿主回写为单条 edit、宿主回放不回声、撤销正常。
 - 全量 `npm test` 通过，0 页面报错。
 
@@ -150,35 +168,87 @@
 
 ## 四、其余待办要点
 
+### A0 修复 Windows 本地 `npm test` 红灯 `[x]`
+
+`npm test` = lint → typecheck → 单测 → E2E。原先在 Windows 上**两处**红灯（CI 跑在 `ubuntu-latest`，一直看不到），现已全部修复。
+
+**问题 1 · Biome 格式检查（64 个文件）** ✅
+
+- **现象**：`npm run lint` 报 64 个文件「需要格式化」，差异只有行尾。本机 `core.autocrlf=true`，检出后受检文件都是 CRLF，而 Biome 默认按 LF 格式化（`biome.json` 未设 `formatter.lineEnding`）。
+- **影响**：`npm test` 在第一步就中断，后面的单测 / E2E 根本跑不到，容易被误判成代码风格问题。
+- **做法（已落地）**：新增 `.gitattributes`，只对 Biome 受检范围固定 LF——
+
+  ```gitattributes
+  *.ts    text eol=lf
+  *.mjs   text eol=lf
+  *.css   text eol=lf
+  *.json  text eol=lf
+  ```
+
+  与 `biome.json` 的 `files.includes` 对齐；Markdown 不在 Biome 范围内，保持原有检出方式。
+- **注意**：仓库内的**内容**本来就是 LF（索引 `i/lf`），变的只是 Windows 工作区的检出形态——换机 / 新克隆会直接拿到 LF，无需再转换；已有克隆执行一次 `git checkout -- .` 即可生效。
+
+**问题 2 · E2E 路径断言（1 条）** ✅
+
+- **现象**：`scripts/verify-extension.mjs` 断言 `localResourceRoots` 中存在以 `/extension/media` 结尾的路径；Windows 下 mock 产生的是 `…\extension/media`（`path.join` 用反斜杠 + mock 的 `Uri.joinPath` 用正斜杠），字符串比较不成立。
+- **做法（已落地）**：断言统一走 `normFsPath()` 归一化分隔符后再比较；**未改生产代码** `extension/src/webviewHtml.ts`——其行为与 `extension/tests/webviewHtml.test.ts`（已断言 `file:/ws/docs`）一致。
+- **验收**：`npm test` 在 Windows 与 ubuntu 均为全绿。
+
 ### A2 设置面板
 
-- 面板项：字体、字号、行高、Tab 宽度、折行开关、自动保存、默认 live / source
+- **现状**：VS Code 侧 7 个 `mdviewer.*` 配置项已通过 `contributes.configuration` 下发并热更新；独立 Web 只有 `localStorage` 里的布局 / 模式等零散状态，尚无统一入口。
+- **面板项**：字体、字号、行高、Tab 宽度、折行开关、自动保存、默认 live / source
 - VS Code 模式走 `contributes.configuration` 热更新；独立 Web 走 `localStorage`
-- 验收：改设置即时生效、刷新 / 重开保持、不覆盖已有持久化字段
+- **验收**：改设置即时生效、刷新 / 重开保持、不覆盖已有持久化字段
 
 ### A3 快捷键与文本补全
 
-- `Alt+↑/↓` 移动行 / 块、`Shift+Alt+↓` 复制行、`Ctrl+Shift+K` 删行、`Ctrl+1..6` 标题级别
+- **现状**：`src/keymap.ts` 已有 Mod-a（代码块优先选中）、Backspace / Delete（围栏边界保护）、Enter（列表 / 任务 / 引用续写）、Tab / Shift-Tab（换格 / 缩进）、Mod-b / i / k；`src/editor.ts` 已启用 `autocompletion()`，但**没有任何补全源**，实际只提供 CM 默认的标识符补全。
+- **待补键位**：`Alt+↑/↓` 移动行 / 块、`Shift+Alt+↓` 复制行、`Ctrl+Shift+K` 删行、`Ctrl+1..6` 标题级别
 - 插入引用 / 分割线 / 任务项 / 表格快捷命令
 - 自动配对 `*`、`` ` ``、`[`、`(`；选中文字输入包裹符直接包裹
-- 验收：`verify-ui` 补键位用例，自定义 keymap 保持 `Prec.high` 且不与 CM 冲突
+- Markdown 补全源：链接路径、标题层级、任务项、常用围栏语言
+- **验收**：`verify-ui` 补键位用例，自定义 keymap 保持 `Prec.high` 且不与 CM 冲突
 
 ### A4 搜索替换升级
 
-- 统一搜索面板暗 / 亮样式，`Ctrl+F / Ctrl+H` 入口到位
-- 替换全部、匹配计数、大小写、正则、全词开关
+- **现状**：搜索面板已接入并按主题着色（`src/theme.ts` 的 `.cm-search`），`highlightSelectionMatches()` 已启用，选区匹配可见。
+- **待补**：替换全部、匹配计数、大小写、正则、全词开关（CM 默认能力已具备，缺的是面板层入口与统一视觉）
 - 当前匹配在 Live Preview 下不被 decoration 遮挡
-- 验收：多匹配 / 正则替换后撤销正常
+- **验收**：多匹配 / 正则替换后撤销正常
 
-### B1 首屏瘦身
+### A5 修复光标位置持久化偶发丢失
 
-- 替换 `@codemirror/language-data` 全量解析器：内置常用 10–15 种语言，其余按需懒加载
-- 记录构建前后主 chunk 体积对比（当前主 chunk 约 721KB，含 Mermaid 封装与样式）
-- 验收：纯文本文档不加载多余语言包；`build:all` 无大 chunk 告警回归
+- **现象**：`scripts/verify-vscode-webview.mjs` 的「布局变更保存字段」断言期望持久化光标 `cursor: 7`，实测偶发拿到 `cursor: 0`。2026-12-27 实测：脚本**单独运行 4 次全绿**，但**连续跑整条 `npm run verify` 链时约一半概率复现**（链式 3 次里失败 2 次）→ 属于负载敏感的时序问题，与 A0 的行尾 / 路径断言无关。
+- **已知线索**
+  - 失败时**编辑器实际光标仍在 7**（`view.state.selection.main.head === 7`），只有 `vscode.setState` 里的值变成了 0 → 是**持久化写入被覆盖**，不是编辑器光标真的跑位
+  - 持久化光标只有一处写入点：`src/main.ts:110`，在 CodeMirror 的 `docChanged || selectionSet` 更新回调里读取 `view.state.selection.main.head`
+  - 因此要么存在一次「光标尚在 0 时的更新」把值刷成 0（初始化期样例文档 / 模式切换的 dispatch 可能早于 `init` 落位），要么 `init` 落位之后没有再触发一次 `onCursor`
+- **定位方向**：给 `VsCodeBridge.setPersistedState` 临时加带调用栈的日志，在链式负载下复现并打印每次写入的 `cursor` 值与来源；确认后再决定是收紧 `onCursor` 的写入条件，还是在 `init` 落位后补一次显式持久化。**定位前不要直接放宽断言**——那会掩盖真实问题（重开文档光标应回到原位）。
+- **验收**：链式 `npm run verify` 连续 10 次全绿；补一条「重开文档后光标回到上次位置」的端到端断言，覆盖真实用户场景。
+
+### B1 首屏瘦身（按实测重定目标）
+
+- **实测基线（0.2.9，`npm run build:webview`）**
+  - 入口 chunk `index-*.js`：**764 kB**（gzip **260 kB**），CSS 约 22 kB
+  - KaTeX **262 kB**、Mermaid **296 kB**，均为懒加载 chunk，**不进首屏**
+  - 构建产物共 **314 个 JS chunk / 4.65 MB**（磁盘），其中约 180 个是各语言解析器
+- **原定前提有误**：`@codemirror/language-data` 的静态注册表只有 **32 kB 源码**。实测把 `src/code-block.ts` 的静态 import 换成空数组后，入口 chunk 只从 764 kB 降到 **733 kB（gzip 251 kB）**——注册表只值约 **31 kB**。而各语言解析器**本来就是独立懒加载 chunk**，纯文本文档一个都不会加载 → 验收里的「纯文本文档不加载多余语言包」**当前已满足**。
+- **入口体积的真实构成**（sourcemap 原始源码统计）
+  - `@codemirror` 1070 kB（`view` 492.5、`state` 143.9、`language` 94.8、`autocomplete` 87.9、`commands` 82.7、`search` 47.8）
+  - `@lezer` 391 kB（`markdown` 87.5、`common` 84.1、`lr` 71.6、`javascript` 79.0、`highlight` 29.2）
+  - 本项目 `src/` 338 kB（约 20%：`table.ts` 48.1、`live-preview.ts` 44.9、`mermaid.ts` 29.1、`main.ts` 27.4、`theme.ts` 24.1）
+- **修订后的目标**
+  1. 消掉 `>500 kB` 的 chunk 告警：入口 764 kB 仍触发 Vite 警告，需要显式 `chunkSizeWarningLimit` 策略或真正的拆分
+  2. 用自建「常用 10–15 种语言」映射替换 `language-data` 静态注册表：省约 31 kB，同时让 VSIX 少带约 300 个语言 chunk
+  3. 评估 `@codemirror/autocomplete`（87.9 kB）与 `@codemirror/view` 中非必需部分能否按需加载——取决于真实功能取舍，不做无条件砍
+  4. 本项目自身的大模块（`table.ts` / `live-preview.ts`）都在首屏路径上，拆分前先确认能按需加载
+- **验收**：记录构建前后入口 chunk 对比；纯文本文档的网络请求不含任何语言解析器 chunk；`build:all` 无大 chunk 告警回归
 
 ### B2 回归与基准扩展
 
 - `bench.mjs` 增加：万行文档、超长单行、多表格密集、大量公式 / SVG / Mermaid
+- **真实文档回归集**：0.2.7 – 0.2.9 的三个修复（表格后文本行、`=` 假标题、公式 `*`）全部来自真实笔记，说明真实文档是最高产的缺陷来源。建议固化一组样本夹具（DSP 笔记含 MathJax 宏、公式含 `=` / `*`、表格后紧跟正文、CRLF 文件、嵌套 SVG / Mermaid），每修一类边界就在夹具里留一个样本 + 一条断言
 - 新功能均补 Playwright / 扩展 mock 用例；保留手工验收清单（主题、vsix 安装、真实宿主）
 
 ### B3 多扩展横向压测
@@ -199,16 +269,44 @@
 
 1. A1 块手柄 P1（点击菜单）→ P2 快捷增强 → 按反馈决定 P3 拖拽
 2. A2 设置面板 → A3 快捷键与补全 → A4 搜索替换
-3. B1 首屏瘦身 → B2 基准扩展 → B3 多扩展横向压测
+3. B1 首屏瘦身（按实测目标）→ B2 基准与回归集扩展 → B3 多扩展横向压测
 4. C2 / C3 / P3 按需排期，不阻塞主线
+
+> A0（Windows 本地验证链路）已修复，已从待办中移除。
+
+> 0.2.7 – 0.2.9 连续三个版本都是「真实文档触发」的修复（表格边界、公式解析边界、换行符协议边界），而非新功能。排期时给 B2 的回归集留出与功能同等的优先级。
 
 ---
 
 ## 六、版本与提交记录
 
+### 未发布（工作区）
+
+- 新增 `.gitattributes`：把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，Windows 上不再因 CRLF 检出让 `npm run lint` 整片报红；**仓库内容未发生任何行尾变化**（索引本来就是 LF）
+- `scripts/verify-extension.mjs`：`localResourceRoots` 断言改为经 `normFsPath()` 归一化分隔符后比较，不再依赖 POSIX 路径写法
+- 本文档同步至 0.2.9 并按实测重写（A0 标记完成）
+- 排查全量验证时发现一条**偶发**红（持久化光标断言），已记入 A5
+
+### 0.2.9
+
+- `74502b8` 统一宿主与 webview 换行符空间，CRLF 文档恢复增量编辑
+- `a27746f` 公式块内 `=` 行产生的假标题不进大纲、锚点与标题样式
+- `aeeff43` 公式里的 `*` 不再被误判为强调标记，正文不再误变斜体
+- `0ef0dc1` VS Code 调试配置改为本地保留，不随仓库分发
+- `88d4a54` 同步 README 中的公式、换行符与调试说明
+- 本文档补齐 0.2.7 – 0.2.9 记录，并按实测核对重写现状与 B1 目标
+
+### 0.2.8
+
+- `2fc9236` 兼容 MathJax `\circled` 宏，避免 DSP 公式报错回退
+
+### 0.2.7
+
+- `bfc3432` 表格单元格统一撤销历史与渲染刷新；宿主撤销 / 重做转发 CM 单一历史栈；表格后紧跟的无管道符文本行按段落渲染
+
 ### 0.2.6
 
-- 移除左侧块手柄（`+` 与 `⠿`）：删除 `#block-handle`、`mdviewer.showBlockHandle` 设置与相关逻辑 / 样式 / 测试；扩展配置读取与 README / CHANGELOG 同步更新
+- `4cab2af` 移除左侧块手柄（`+` 与 `⠿`）：删除 `#block-handle`、`mdviewer.showBlockHandle` 设置与相关逻辑 / 样式 / 测试；扩展配置读取与 README / CHANGELOG 同步更新
 - 本文档重写：对齐现状、清理重复与错位编号，新增第三节块手柄设计方案
 
 ### 0.2.5（`cd1007b`）
@@ -245,12 +343,11 @@
 - `1e4b141` / `245224e` 表格可编辑 widget、行列对齐命令、行 / 列握柄菜单
 - `8179653` / `485a8b1` / `995d09e` 工程化（Biome / Vitest / CI / README 重写）；`76ec260` 引用图片编辑态；`8002944` 行高语义兼容
 
-
 ---
 
 ## 七、完成定义（每项通用）
 
 - 两侧 `tsc --noEmit` 0 错误，`npm run build:all` 通过
-- 相关 `scripts/verify-*.mjs` / `tests/*.test.ts` 全绿、0 页面报错
-- 已更新 `.workbuddy/memory/YYYY-MM-DD.md` 与 `extension/CHANGELOG.md`
+- 相关 `scripts/verify-*.mjs` / `tests/*.test.ts` 全绿、0 页面报错；**Windows 本地 `npm test` 同样必须全绿（A0 修复前无法达成）**
+- 已更新 `extension/CHANGELOG.md` 与 `README.md`；`.workbuddy/` 仅本地留存，不作为交付物
 - 用户确认后在 `main` 提交，提交信息 `feat/fix: ...`

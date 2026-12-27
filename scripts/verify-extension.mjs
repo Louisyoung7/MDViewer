@@ -426,6 +426,9 @@ if (!existsSync(extPath)) {
 const ext = require(extPath);
 Module._load = origLoad;
 
+/** 归一化路径分隔符：Windows 下 path.join 产出反斜杠，而 mock 的 Uri.joinPath 产出正斜杠 */
+const normFsPath = (p) => String(p).replace(/\\/g, "/");
+
 const report = {};
 const context = {
   extensionUri: Uri.file(path.join(root, "extension")),
@@ -480,13 +483,13 @@ report.html = {
   assetsRewritten:
     !webview.html.includes('"./assets/') && webview.html.includes("https://res.test"),
   rootsIncludeWorkspace: webview.options?.localResourceRoots?.some(
-    (u) => u.fsPath === "/home/louis/proj",
+    (u) => normFsPath(u.fsPath) === "/home/louis/proj",
   ),
   rootsIncludeExtension: webview.options?.localResourceRoots?.some((u) =>
-    u.fsPath.endsWith("/extension/media"),
+    normFsPath(u.fsPath).endsWith("/extension/media"),
   ),
   rootsIncludeDocDir: webview.options?.localResourceRoots?.some(
-    (u) => u.fsPath === "/home/louis/proj",
+    (u) => normFsPath(u.fsPath) === "/home/louis/proj",
   ),
 };
 
