@@ -453,6 +453,7 @@ const report = {};
       contentWidth: Math.round(content.width),
       gapLeft: Math.round(content.left - wrap.left),
       gapRight: Math.round(wrap.right - content.right),
+      selHead: window.__editor.view.state.selection.main.head,
       saved: {
         editorWidthMode: window.__savedState?.editorWidthMode,
         editorWidth: window.__savedState?.editorWidth,
@@ -3441,6 +3442,11 @@ check(
     r.layoutChangePersist.contentWidth === 640 &&
     r.layoutChangePersist.gapLeft === 337 &&
     r.layoutChangePersist.gapRight === 0,
+);
+// 回归：拖拽大纲宽度 / 改布局都不能把编辑器光标挪走（曾被 removeAllRanges 清成 0）
+check(
+  "大纲拖拽与布局变更后光标保持不变",
+  r.layoutChangePersist.selHead === 7 && r.layoutChangePersist.saved.cursor === 7,
 );
 deepEq("布局变更保存字段", r.layoutChangePersist.saved, {
   editorWidthMode: "fixed",

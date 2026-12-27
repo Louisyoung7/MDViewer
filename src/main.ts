@@ -461,6 +461,21 @@ outlineResizer.addEventListener("pointermove", (e) => {
   });
 });
 
+/**
+ * 拖拽结束后清掉可能残留在正文上的文本选区。
+ * 不能直接用 window.getSelection()?.removeAllRanges()：拖拽的 pointerdown 已 preventDefault，
+ * 编辑器全程保持焦点，它自己的 DOM 选区会被一并清掉；CodeMirror 随即把状态里的光标
+ * 同步到 0，并把 0 写进持久化状态——拖一次大纲宽度，光标就跳回文档开头，重开也不再回到原位。
+ */
+function clearStrayTextSelection() {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return;
+  const node = sel.getRangeAt(0).startContainer;
+  const el = node instanceof Element ? node : node.parentElement;
+  if (el?.closest(".cm-editor")) return; // 编辑器自己的选区必须保留
+  sel.removeAllRanges();
+}
+
 function finishOutlineResize(e: PointerEvent, commit: boolean) {
   if (resizePointerId !== e.pointerId) return;
   resizePointerId = null;
@@ -474,7 +489,7 @@ function finishOutlineResize(e: PointerEvent, commit: boolean) {
   if (outlineResizer.hasPointerCapture(e.pointerId)) {
     outlineResizer.releasePointerCapture(e.pointerId);
   }
-  window.getSelection()?.removeAllRanges();
+  clearStrayTextSelection();
   view.requestMeasure();
 }
 

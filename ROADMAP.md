@@ -43,7 +43,7 @@
 - Biome lint + 两侧 `tsc --noEmit` + Vitest 单测 + Playwright E2E（`verify-ui / layout / resize / outline / svg / vscode-webview / extension`）+ `bench.mjs` 基准
 - **Lint（Biome）**：全绿（Windows / ubuntu 一致）——`.gitattributes` 已把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，与 Biome 默认的 LF 格式化对齐
 - **单测**：16 个测试文件 / 99 条用例，全绿
-- **E2E**：7 个脚本共 **300 条断言全绿**（ui 78 / layout 27 / resize 16 / outline 14 / svg 9 / vscode-webview 74 / extension 82）；路径断言已改为与分隔符无关的比较。另有一条**偶发**红（持久化光标断言，约一半概率在链式连跑时复现）→ 见 A5
+- **E2E**：7 个脚本共 **301 条断言全绿**（ui 78 / layout 27 / resize 16 / outline 14 / svg 9 / vscode-webview 75 / extension 82）；路径断言已改为与分隔符无关的比较，光标持久化偶发项已修复（见 A5）
 - `.workbuddy/` 已列入 `.gitignore`（仅本地留存），对外记录以 `extension/CHANGELOG.md` 与 git log 为准
 
 ---
@@ -57,7 +57,7 @@
 | 近期 | A2 | 设置面板 | `[ ]` | 宿主侧 7 项配置已热更新，缺的是独立 Web 与通用项的应用内面板 |
 | 近期 | A3 | 快捷键与文本补全 | `[ ]` | `autocompletion()` 已启用但无补全源；补移动 / 复制 / 删行、标题级别、自动配对 |
 | 近期 | A4 | 搜索替换升级 | `[ ]` | 面板已按主题着色；补替换全部 / 正则 / 全词 / 计数，并解决 Live 下匹配被遮挡 |
-| 近期 | A5 | 修复光标位置持久化偶发丢失 | `[ ]` | 链式跑 `npm run verify` 约一半概率红：持久化光标偶发被写成 0；与 A0 无关，需定位 `onCursor` 写入时序 |
+| 近期 | A5 | 修复光标位置持久化偶发丢失 | `[x]` | 已完成：拖拽大纲宽度不再清掉编辑器自己的 DOM 选区（根因 `removeAllRanges()`）；新增回归断言，链式连跑 10 次全绿 |
 | 中期 | B1 | 首屏瘦身 | `[ ]` | **原定前提有误**（实测 language-data 注册表仅占入口 chunk 约 31 kB），改按实测拆解重定目标 |
 | 中期 | B2 | 回归与基准扩展 | `[ ]` | 万行文档、超长单行、多表格、大量公式 / 图形基准 + 真实文档回归集 |
 | 中期 | B3 | 多扩展横向压测与真实数据基准 | `[ ]` | 对比内置预览 / MPE / Vditor 等，同机隔离环境、可复现报告 |
@@ -217,15 +217,20 @@
 - 当前匹配在 Live Preview 下不被 decoration 遮挡
 - **验收**：多匹配 / 正则替换后撤销正常
 
-### A5 修复光标位置持久化偶发丢失
+### A5 修复光标位置持久化偶发丢失 `[x]`
 
 - **现象**：`scripts/verify-vscode-webview.mjs` 的「布局变更保存字段」断言期望持久化光标 `cursor: 7`，实测偶发拿到 `cursor: 0`。2026-12-27 实测：脚本**单独运行 4 次全绿**，但**连续跑整条 `npm run verify` 链时约一半概率复现**（链式 3 次里失败 2 次）→ 属于负载敏感的时序问题，与 A0 的行尾 / 路径断言无关。
-- **已知线索**
-  - 失败时**编辑器实际光标仍在 7**（`view.state.selection.main.head === 7`），只有 `vscode.setState` 里的值变成了 0 → 是**持久化写入被覆盖**，不是编辑器光标真的跑位
-  - 持久化光标只有一处写入点：`src/main.ts:110`，在 CodeMirror 的 `docChanged || selectionSet` 更新回调里读取 `view.state.selection.main.head`
-  - 因此要么存在一次「光标尚在 0 时的更新」把值刷成 0（初始化期样例文档 / 模式切换的 dispatch 可能早于 `init` 落位），要么 `init` 落位之后没有再触发一次 `onCursor`
-- **定位方向**：给 `VsCodeBridge.setPersistedState` 临时加带调用栈的日志，在链式负载下复现并打印每次写入的 `cursor` 值与来源；确认后再决定是收紧 `onCursor` 的写入条件，还是在 `init` 落位后补一次显式持久化。**定位前不要直接放宽断言**——那会掩盖真实问题（重开文档光标应回到原位）。
-- **验收**：链式 `npm run verify` 连续 10 次全绿；补一条「重开文档后光标回到上次位置」的端到端断言，覆盖真实用户场景。
+- **根因（已定位）**：在 mock 的 `setState` 上挂带调用栈的日志后复现，拿到完整写入序列——
+
+  1. `cursor: 7`（`onCursor`，初始化落位）
+  2. `cursor: 7`（`saveOutlineWidth`，拖拽大纲宽度落盘）
+  3. **`cursor: 0`（`onCursor`，来自一次 CodeMirror dispatch）** ← 元凶
+  4. `cursor: 0`（`saveEditorLayout`，写布局时把被污染的值一起落盘）
+
+  第 3 步的根子在 `src/main.ts` 拖拽大纲宽度的收尾逻辑：原先用 `window.getSelection()?.removeAllRanges()` 清掉拖拽可能残留的文本选区。拖拽的 `pointerdown` 已 `preventDefault()`，**编辑器全程保持焦点**，这一句会把编辑器自己的 DOM 选区一并清掉；CodeMirror 随即把状态里的光标同步到 0，`onCursor` 再把这个 0 写进持久化状态。于是**拖一次大纲宽度，编辑器光标就跳回文档开头，重开文件也不再回到原位**。
+- **修复（已落地）**：新增 `clearStrayTextSelection()`，只在选区**不属于编辑器**（不在 `.cm-editor` 内）时才清；编辑器自己的选区一律保留。生产代码只改这一处，`onCursor` 的写入逻辑与断言强度均未放宽。
+- **回归断言**：`scripts/verify-vscode-webview.mjs` 新增「大纲拖拽与布局变更后光标保持不变」——同时断言编辑器实际光标与持久化光标仍为 7。
+- **验收**：链式 `npm run verify` 连续 10 次全绿（修复前约 50% 失败）；全量 `npm test` 退出码 0，E2E 断言数由 300 增至 301。
 
 ### B1 首屏瘦身（按实测重定目标）
 
@@ -272,7 +277,7 @@
 3. B1 首屏瘦身（按实测目标）→ B2 基准与回归集扩展 → B3 多扩展横向压测
 4. C2 / C3 / P3 按需排期，不阻塞主线
 
-> A0（Windows 本地验证链路）已修复，已从待办中移除。
+> A0（Windows 本地验证链路）与 A5（光标位置持久化偶发丢失）已修复，已从待办中移除。
 
 > 0.2.7 – 0.2.9 连续三个版本都是「真实文档触发」的修复（表格边界、公式解析边界、换行符协议边界），而非新功能。排期时给 B2 的回归集留出与功能同等的优先级。
 
@@ -285,7 +290,7 @@
 - 新增 `.gitattributes`：把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，Windows 上不再因 CRLF 检出让 `npm run lint` 整片报红；**仓库内容未发生任何行尾变化**（索引本来就是 LF）
 - `scripts/verify-extension.mjs`：`localResourceRoots` 断言改为经 `normFsPath()` 归一化分隔符后比较，不再依赖 POSIX 路径写法
 - 本文档同步至 0.2.9 并按实测重写（A0 标记完成）
-- 排查全量验证时发现一条**偶发**红（持久化光标断言），已记入 A5
+- 修复拖拽大纲宽度会清掉编辑器自己的 DOM 选区、导致光标跳回文档开头并污染持久化状态的问题（根因 `removeAllRanges()`）；新增回归断言，A5 标记完成
 
 ### 0.2.9
 
