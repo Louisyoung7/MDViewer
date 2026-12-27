@@ -36,7 +36,13 @@ import {
   parseCodeBlock,
 } from "./code-block";
 import { copyTextToClipboard, type EditorHost, isSafeLink, openExternalLink } from "./host";
-import { findInlineMathInLine, isMathBlockHeading, MathWidget, mathBlocksOf } from "./math";
+import {
+  findInlineMathInLine,
+  type InlineMathMatch,
+  isMathBlockHeading,
+  MathWidget,
+  mathBlocksOf,
+} from "./math";
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 import { createPreviewButton } from "./preview-window";
 import {
@@ -412,6 +418,19 @@ const INLINE_MARKS = new Set([
   "LinkMark",
   "URL",
 ]);
+/**
+ * 带定界标记的行内节点 -> 标记节点名。
+ * 公式内容对 Markdown 解析器只是普通文本，其中的 "*" 可能被误配成强调标记：
+ * $x^*$ 的两个 "*" 会配成一对，把两个公式之间整段套上斜体。
+ */
+const DELIMITED_NODES: Record<string, string> = {
+  Emphasis: "EmphasisMark",
+  StrongEmphasis: "EmphasisMark",
+  Strikethrough: "StrikethroughMark",
+  Subscript: "SubscriptMark",
+  Superscript: "SuperscriptMark",
+};
+
 /** 行内容样式：节点名 -> CSS class */
 const CONTENT_STYLE: Record<string, string> = {
   StrongEmphasis: "cm-md-strong",
@@ -679,6 +698,37 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
     const overlapsMath = (a: number, b: number) => visibleMath.some(([x, y]) => a < y && b > x);
     const insideMath = (a: number, b: number) => visibleMath.some(([x, y]) => a >= x && b <= y);
 
+    /** 行内公式区间缓存（按行号）：定界标记所在行可能不在可视区内，需要时补扫一次 */
+    const mathRangeCache = new Map<number, InlineMathMatch[]>();
+    /** 位置是否落在行内公式内 */
+    const inInlineMath = (pos: number): boolean => {
+      for (const [a, b] of mathRanges) if (pos >= a && pos < b) return true;
+      const lineNo = doc.lineAt(pos).number;
+      let ranges = mathRangeCache.get(lineNo);
+      if (!ranges) {
+        const line = doc.line(lineNo);
+        // 块级公式所在行没有行内公式
+        ranges = mathBlocks.some((b) => line.from >= b.from && line.from <= b.to)
+          ? []
+          : findInlineMathInLine(line.text, line.from, skipMath);
+        mathRangeCache.set(lineNo, ranges);
+      }
+      return ranges.some((m) => pos >= m.from && pos < m.to);
+    };
+    /**
+     * 强调类节点的定界标记落在公式内 → 该节点是解析器误配出来的假节点，整段作废。
+     * 例如 $x^*=...$ 与 ...=x^*$ 里的两个 "*" 会被配成一对强调，
+     * 把两个公式之间的正文错误地渲染成斜体。
+     */
+    const hasMarkInMath = (node: SyntaxNode): boolean => {
+      const markName = DELIMITED_NODES[node.name];
+      if (!markName) return false;
+      for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
+        if (ch.name === markName && inInlineMath(ch.from)) return true;
+      }
+      return false;
+    };
+
     // 行内 HTML 格式化标签（<sub>/<sup>）：收集本可见范围内的 HTMLTag 节点
     const inlineTags: InlineHtmlTag[] = [];
 
@@ -690,6 +740,9 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
         const nFrom = ref.from;
         const nTo = ref.to;
         if (nFrom === nTo) return;
+
+        // 定界标记落在公式内的强调类节点是解析器误配的假节点：整段不渲染样式
+        if (hasMarkInMath(ref.node)) return false;
 
         // 公式区间内不生成 markdown 修饰，避免与 replace widget 重叠；
         // 跨公式边界的强调 / 链接节点仍继续处理，内容样式按公式区间切段

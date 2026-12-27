@@ -1166,6 +1166,29 @@ await page.waitForTimeout(200);
   };
 }
 
+/* ================= 新增：公式里的 "*" 不被误判成强调标记 ================= */
+await page.click("#btn-reset");
+await page.waitForTimeout(300);
+await page.evaluate(() => {
+  const v = window.__editor.view;
+  const line =
+    "**公式卡**：$x^*=\\arg\\max_{x_i}p(x_i\\mid y_j)$；$p(x_i\\mid y_j)=\\dfrac{p(x_i)p(y_j\\mid x_i)}{p(y_j)}$；等概时 $x^*=\\arg\\max_{x_i}p(y_j\\mid x_i)$（ML）。";
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: line },
+    selection: { anchor: 0 },
+  });
+});
+await page.waitForTimeout(600);
+report.mathEmphasis = await page.evaluate(() => {
+  const line = document.querySelector(".cm-line");
+  return {
+    emCount: line.querySelectorAll(".cm-md-em").length,
+    strongText: line.querySelector(".cm-md-strong")?.textContent ?? null,
+    mathWidgets: document.querySelectorAll(".cm-md-math-inline").length,
+    lineText: line.textContent,
+  };
+});
+
 /* ================= 新增：独立 Web 锚点链接跳转 ================= */
 {
   await page.click("#btn-reset");
@@ -2195,6 +2218,15 @@ check(
   "独立 Web 粘贴图片无报错",
   r.standaloneImagePaste.errors.length === 0,
   r.standaloneImagePaste.errors.join("\n"),
+);
+
+// 公式里的 "*" 不被误判成强调标记
+check(
+  "公式内的 * 不误判为强调",
+  r.mathEmphasis.emCount === 0 &&
+    r.mathEmphasis.strongText === "公式卡" &&
+    r.mathEmphasis.mathWidgets === 3,
+  JSON.stringify(r.mathEmphasis),
 );
 
 // 独立 Web：公式
