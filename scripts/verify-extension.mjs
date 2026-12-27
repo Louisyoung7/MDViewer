@@ -76,6 +76,7 @@ const ViewColumn = {
   One: 1,
   Two: 2,
 };
+const EndOfLine = { LF: 1, CRLF: 2 };
 
 class FakeDocument {
   constructor(uri, text) {
@@ -84,20 +85,32 @@ class FakeDocument {
     this.isDirty = false;
     this.languageId = "markdown";
     this.saveCalls = 0;
+    // 文档的 EOL：CRLF 文档的 getText() 按 "\r\n" 拼接
+    this.eol = text.includes("\r\n") ? EndOfLine.CRLF : EndOfLine.LF;
   }
   getText() {
     return this.text;
+  }
+  /** 行尾的 "\r" 属于换行符，不计入字符列 */
+  get eolLength() {
+    return this.eol === EndOfLine.CRLF ? 2 : 1;
   }
   positionAt(offset) {
     const clamped = Math.max(0, Math.min(offset, this.text.length));
     const before = this.text.slice(0, clamped);
     const lines = before.split("\n");
-    return new Position(lines.length - 1, lines[lines.length - 1].length);
+    const last = lines[lines.length - 1];
+    const visible = last.endsWith("\r") ? last.slice(0, -1) : last;
+    return new Position(lines.length - 1, visible.length);
   }
   offsetAt(pos) {
     const lines = this.text.split("\n");
     let off = 0;
-    for (let i = 0; i < pos.line; i++) off += lines[i].length + 1;
+    for (let i = 0; i < pos.line; i++) {
+      const raw = lines[i];
+      const visible = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+      off += visible.length + this.eolLength;
+    }
     return off + pos.character;
   }
   async save() {
@@ -284,6 +297,7 @@ const vscode = {
   WorkspaceEdit,
   TabInputCustom,
   ViewColumn,
+  EndOfLine,
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   workspace,
   commands: {
@@ -1069,6 +1083,55 @@ report.dispose = {
   panelB.dispose();
 }
 
+/* ---------- CRLF 文档：webview 收到 LF 文本，增量按宿主偏移落盘 ---------- */
+{
+  const crlfDoc = new FakeDocument(Uri.file("/home/louis/proj/crlf.md"), "# 标题\r\n\r\n正文\r\n");
+  state.doc = crlfDoc;
+  const view = makeWebview();
+  const panel = makePanel(view);
+  state.registered.provider.resolveCustomTextEditor(crlfDoc, panel, {});
+  view.emit({ type: "ready" });
+  await tick();
+  const init = view.posted.find((m) => m.type === "init");
+
+  // webview 侧文档是 LF 形态：删掉第 3 行的"正"（LF 偏移 6..7）
+  view.emit({
+    type: "edit",
+    changes: [{ from: 6, to: 7, insert: "" }],
+    text: "# 标题\n\n文\n",
+  });
+  await tick(60);
+  const afterDelete = {
+    doc: crlfDoc.text,
+    applied: crlfDoc.text === "# 标题\r\n\r\n文\r\n",
+    echoUpdates: view.posted.filter((m) => m.type === "update").length,
+  };
+
+  // 在第 3 行行尾插入一个换行（LF 偏移 7）：宿主应落成 CRLF
+  view.emit({
+    type: "edit",
+    changes: [{ from: 7, to: 7, insert: "\n新行" }],
+    text: "# 标题\n\n文\n新行\n",
+  });
+  await tick(60);
+  const afterInsert = {
+    doc: crlfDoc.text,
+    applied: crlfDoc.text === "# 标题\r\n\r\n文\r\n新行\r\n",
+    echoUpdates: view.posted.filter((m) => m.type === "update").length,
+  };
+
+  report.crlf = {
+    initText: init?.text,
+    initIsLf: init?.text === "# 标题\n\n正文\n",
+    afterDelete,
+    afterInsert,
+    // 全文换行都是 CRLF，没有混入孤立 LF
+    onlyCrlf:
+      (crlfDoc.text.match(/\n/g) || []).length === (crlfDoc.text.match(/\r\n/g) || []).length,
+  };
+  panel.dispose();
+}
+
 console.log(JSON.stringify(report, null, 2));
 
 /* ================= 断言 ================= */
@@ -1359,6 +1422,21 @@ deepEq("commandRestoreDefault", report.commandRestoreDefault.updated, {
 // dispose 与多编辑器
 check("dispose 清理", report.dispose.noMorePosts && report.dispose.listenersCleared);
 check("multiEditor 初始化", report.multiEditor.initAOk && report.multiEditor.initBOk);
+
+// CRLF 文档
+check("CRLF 文档：init 下发 LF 文本", report.crlf.initIsLf);
+check(
+  "CRLF 文档：删除按宿主偏移落盘且不回灌",
+  report.crlf.afterDelete.applied && report.crlf.afterDelete.echoUpdates === 0,
+  JSON.stringify(report.crlf.afterDelete),
+);
+check(
+  "CRLF 文档：插入换行落成 CRLF",
+  report.crlf.afterInsert.applied &&
+    report.crlf.afterInsert.echoUpdates === 0 &&
+    report.crlf.onlyCrlf,
+  JSON.stringify(report.crlf.afterInsert),
+);
 deepEq("multiEditor.afterA", report.multiEditor.afterA, {
   doc: "共享\nA",
   aUpdates: 0,

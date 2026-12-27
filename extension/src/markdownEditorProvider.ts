@@ -4,7 +4,11 @@ import * as vscode from "vscode";
 import {
   applyWebviewEdits,
   type HostToWebviewMessage,
+  hostEolOf,
   isSafeExternalUrl,
+  lfToHostOffset,
+  toHostEol,
+  toLf,
   type WebviewEdit,
   type WebviewToHostMessage,
 } from "../../src/protocol";
@@ -47,6 +51,13 @@ interface Session {
 const sessionsByUri = new Map<string, Set<Session>>();
 /** 同一次宿主撤销/重做事件只会分发给所有 session 的监听，保证只拦截处理一次 */
 const handledHistoryEvents = new WeakSet<object>();
+
+/** 宿主文档换行符：文本里出现 CRLF 或宿主声明为 CRLF 时用 CRLF */
+function eolOf(document: vscode.TextDocument): string {
+  return hostEolOf(document.getText()) === "\r\n" || document.eol === vscode.EndOfLine.CRLF
+    ? "\r\n"
+    : "\n";
+}
 
 function historyActionOf(
   reason: vscode.TextDocumentChangeReason | undefined,
@@ -98,7 +109,7 @@ function interceptHostHistory(active: Session, action: "undo" | "redo"): void {
         if (sessions) {
           for (const s of sessions) s.syncedText = fallback;
         }
-        active.post({ type: "update", text: fallback });
+        active.post({ type: "update", text: toLf(fallback) });
         return;
       }
     }
@@ -143,6 +154,10 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
       if (!session.disposed) void webview.postMessage(message);
     };
     session.post = post;
+    /** 宿主文本 → webview：统一到 LF 空间（webview 侧偏移按 LF 计算） */
+    const postText = (text: string): void => {
+      post({ type: "update", text: toLf(text) });
+    };
     let sessions = sessionsByUri.get(uriKey);
     if (!sessions) {
       sessions = new Set();
@@ -163,7 +178,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
       const { resourceBase, resourceRoot } = resourceUris(webview, document);
       post({
         type: "init",
-        text,
+        text: toLf(text),
         fileName: fileName(),
         resourceBase,
         resourceRoot,
@@ -198,7 +213,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           }
         }
         session.syncedText = text;
-        if (session.ready) post({ type: "update", text });
+        if (session.ready) postText(text);
       }),
     );
 
@@ -227,11 +242,12 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           if (session.disposed) return;
           const diskText = Buffer.from(bytes).toString("utf8");
           const current = document.getText();
-          if (diskText === current) {
+          // 内容按 LF 空间比较：只是换行符不同不算外部改写，不动用户的文件
+          if (toLf(diskText) === toLf(current)) {
             // 文档模型已是最新，只补发 webview 可能漏掉的更新
             if (session.syncedText !== current) {
               session.syncedText = current;
-              if (session.ready) post({ type: "update", text: current });
+              if (session.ready) postText(current);
             }
             return;
           }
@@ -240,7 +256,8 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           edit.replace(
             document.uri,
             new vscode.Range(document.positionAt(0), document.positionAt(current.length)),
-            diskText,
+            // 用文档自身的 EOL 写回，避免把磁盘的换行符混进模型
+            toHostEol(toLf(diskText), eolOf(document)),
           );
           const ok = await vscode.workspace.applyEdit(edit);
           if (!ok || session.disposed) return;
@@ -306,6 +323,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
     /**
      * 应用来自 webview 的增量编辑：
      * - 串行队列保证快速连续输入/粘贴时，前一条 WorkspaceEdit 落盘后下一条才校验基线
+     * - webview 侧偏移按 LF 文档计算，宿主文本按文档 EOL 拼接：先换算到宿主空间再校验
      * - 先校验 `syncedText + changes === text`，增量基于过期内容时丢弃并回发宿主真值
      * - 应用前更新快照，onDidChangeTextDocument 中 `text === syncedText` 即识别为回声
      */
@@ -320,20 +338,28 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         // 宿主与 webview 不同步（例如外部修改还没送达）时丢弃增量，改为让 webview 对齐宿主
         if (current !== session.syncedText) {
           session.syncedText = current;
-          post({ type: "update", text: current });
+          postText(current);
           return;
         }
-        const expected = applyWebviewEdits(current, edits);
-        if (expected !== text) {
+        // webview 的偏移基于 LF 文档，宿主文本按文档 EOL 拼接：先把增量换算到宿主空间
+        const eol = eolOf(doc);
+        const hostEdits = edits.map((change) => ({
+          from: lfToHostOffset(current, change.from),
+          to: lfToHostOffset(current, change.to),
+          insert: toHostEol(change.insert, eol),
+        }));
+        const expected = applyWebviewEdits(current, hostEdits);
+        // 校验在 LF 空间进行：webview 自称的最终文本始终是 LF
+        if (expected === null || toLf(expected) !== text) {
           // 增量与自称的最终文本对不上（过期基线 / 越界 / 重叠）：不应用，要求 webview 对齐宿主
-          post({ type: "update", text: current });
+          postText(current);
           return;
         }
         if (edits.length === 0) return;
 
         const edit = new vscode.WorkspaceEdit();
         const docLength = current.length;
-        for (const change of [...edits].sort((a, b) => a.from - b.from)) {
+        for (const change of [...hostEdits].sort((a, b) => a.from - b.from)) {
           const from = Math.max(0, Math.min(change.from, docLength));
           const to = Math.max(from, Math.min(change.to, docLength));
           edit.replace(
@@ -343,28 +369,28 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           );
         }
         // 先更新快照，applyEdit 触发的 onDidChangeTextDocument 才会被识别为回声
-        session.syncedText = text;
+        session.syncedText = expected;
         const ok = await vscode.workspace.applyEdit(edit);
         if (session.disposed) return;
         if (!ok) {
           const fallback = doc.getText();
           session.syncedText = fallback;
           // 宿主文档已经等于目标文本（例如宿主侧同时完成了同一操作）：无需回退
-          if (fallback !== text) {
+          if (toLf(fallback) !== text) {
             // 并发修改导致 WorkspaceEdit 被拒绝（如宿主撤销 / 其它编辑器同时落盘）：
             // 静默以宿主真值为准，让 webview 回放对齐；不弹错误提示
-            post({ type: "update", text: fallback });
+            postText(fallback);
           }
           return;
         }
-        if (doc.getText() !== text) {
+        if (toLf(doc.getText()) !== text) {
           session.syncedText = doc.getText();
-          post({ type: "update", text: session.syncedText });
+          postText(session.syncedText);
         }
       } catch (err) {
         const fallback = session.document.getText();
         session.syncedText = fallback;
-        post({ type: "update", text: fallback });
+        postText(fallback);
         post({
           type: "status",
           message: `同步失败：${err instanceof Error ? err.message : String(err)}`,
@@ -413,7 +439,11 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           saveLabel: "导出",
         });
         if (!target) return;
-        await vscode.workspace.fs.writeFile(target, Buffer.from(text, "utf8"));
+        // webview 文本是 LF 形态：按文档 EOL 还原后再写盘
+        await vscode.workspace.fs.writeFile(
+          target,
+          Buffer.from(toHostEol(text, eolOf(document)), "utf8"),
+        );
         post({ type: "status", message: `已导出 ${path.basename(target.fsPath || target.path)}` });
       } catch (err) {
         post({

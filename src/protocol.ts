@@ -87,6 +87,48 @@ export function isSafeExternalUrl(url: string): boolean {
 }
 
 /**
+ * 宿主文本 → webview 文本：把 CRLF / 孤立 CR 统一成 LF。
+ *
+ * CodeMirror 6 拆行时把 "\r\n"、"\r"、"\n" 都当换行符，doc.toString() 恒为 LF，
+ * 因此 webview 侧的偏移量按 LF 计算；而宿主 document.getText() 按文档 EOL 拼接
+ * （CRLF 文档返回 "\r\n"）。两边必须先统一到 LF 空间再比较偏移，否则增量会被
+ * 判定为过期而丢弃，宿主真值回灌时最小差异又会从首个 "\r" 处开始，把光标甩到首行末尾。
+ */
+export function toLf(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
+/** 宿主文本使用的换行符：含 CRLF 则为 "\r\n"，否则 "\n" */
+export function hostEolOf(hostText: string): string {
+  return hostText.includes("\r\n") ? "\r\n" : "\n";
+}
+
+/**
+ * webview（LF 空间）偏移 → 宿主文本偏移。
+ * 宿主文本相对 LF 文本只在换行处多一个 "\r"（CRLF）或把孤立 "\r" 当换行，
+ * 逐字符对齐即可完成换算。
+ */
+export function lfToHostOffset(hostText: string, lfOffset: number): number {
+  let hi = 0;
+  let li = 0;
+  while (li < lfOffset && hi < hostText.length) {
+    const ch = hostText[hi];
+    if (ch === "\r") {
+      hi += hostText[hi + 1] === "\n" ? 2 : 1;
+    } else {
+      hi += 1;
+    }
+    li += 1;
+  }
+  return hi;
+}
+
+/** webview（LF 空间）文本 → 宿主换行符 */
+export function toHostEol(text: string, eol: string): string {
+  return eol === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
+}
+
+/**
  * 把一组基于同一基线文本的增量编辑（偏移均相对 base）应用到 base 上。
  * 偏移越界 / 重叠时返回 null，调用方据此判断增量已过期或非法并回退到宿主真值。
  */
