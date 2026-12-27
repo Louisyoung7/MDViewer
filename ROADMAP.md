@@ -1,10 +1,10 @@
 # MDViewer 路线图与块交互设计
 
-> 当前版本：`0.2.9` · 文档更新：2026-12-27
+> 当前版本：`0.2.10` · 文档更新：2026-12-27
 > 状态：`[x]` 已完成 · `[~]` 进行中 · `[ ]` 待做 · `[—]` 已移出范围
 > 本文档分两部分：**路线图**（第一、二、四节）与 **块操作手柄设计方案**（第三节，借鉴飞书块级交互）。
 > 每完成一项：补齐对应 `scripts/verify-*.mjs` / `tests/*.test.ts` 用例 → 跑全量验证 → 更新第六节提交记录。
-> 本版基于对 0.2.9 代码库的实测核对（构建体积、依赖引用、测试基线）重写，不再沿用上一版的估算值。
+> 本版基于对 0.2.9 – 0.2.10 代码库的实测核对（构建体积、依赖引用、测试基线）重写，不再沿用上一版的估算值。
 
 ---
 
@@ -36,9 +36,9 @@
 - 主题、排版跟随 VS Code（`editor.*` 含 `[markdown]` 覆盖，热更新）；独立 Web 跟随系统明暗
 - 双向增量同步（串行 `editQueue`）、撤销历史隔离与宿主原生撤销转发 CM 单一历史栈、多编辑器广播、外部改写 / 写盘兜底刷新
 - 配置项：`mdviewer.defaultMode`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`、`mdviewer.imageSaveDir`、`mdviewer.codeLineNumbers`、`mdviewer.darkInvertSvg`（共 7 项，与 `extension/package.json` 一致）
-- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.2.9 为当前 Latest）
+- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.2.10 为当前 Latest）
 
-### 质量与工程（0.2.9 实测基线）
+### 质量与工程（0.2.10 实测基线）
 
 - Biome lint + 两侧 `tsc --noEmit` + Vitest 单测 + Playwright E2E（`verify-ui / layout / resize / outline / svg / vscode-webview / extension`）+ `bench.mjs` 基准
 - **Lint（Biome）**：全绿（Windows / ubuntu 一致）——`.gitattributes` 已把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，与 Biome 默认的 LF 格式化对齐
@@ -285,12 +285,11 @@
 
 ## 六、版本与提交记录
 
-### 未发布（工作区）
+### 0.2.10
 
-- 新增 `.gitattributes`：把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，Windows 上不再因 CRLF 检出让 `npm run lint` 整片报红；**仓库内容未发生任何行尾变化**（索引本来就是 LF）
-- `scripts/verify-extension.mjs`：`localResourceRoots` 断言改为经 `normFsPath()` 归一化分隔符后比较，不再依赖 POSIX 路径写法
-- 本文档同步至 0.2.9 并按实测重写（A0 标记完成）
-- 修复拖拽大纲宽度会清掉编辑器自己的 DOM 选区、导致光标跳回文档开头并污染持久化状态的问题（根因 `removeAllRanges()`）；新增回归断言，A5 标记完成
+- `4682440` 修复 Windows 本地 `npm test` 红灯：新增 `.gitattributes` 把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出（仓库内容本身一直是 LF，未发生任何行尾变化）；扩展 E2E 的 `localResourceRoots` 断言改为经 `normFsPath()` 归一化分隔符后比较，不再依赖 POSIX 路径写法
+- `032dcf8` 修复拖拽大纲宽度会清掉编辑器自己的 DOM 选区、导致光标跳回文档开头并污染持久化状态的问题（根因 `removeAllRanges()`）；新增「拖拽与改布局后光标保持不变」回归断言
+- 本文档同步至 0.2.10 并按实测重写（A0 / A5 标记完成），E2E 基线由 300 条增至 301 条
 
 ### 0.2.9
 
