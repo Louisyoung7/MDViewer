@@ -371,9 +371,30 @@ export const mathField = StateField.define<MathState>({
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
 
-/** 供 Live Preview 读取块级公式范围（避免 markdown 行内修饰与块 widget 重叠） */
+/**
+ * 供 Live Preview / 大纲 / 锚点读取块级公式范围（避免 markdown 行内修饰与块 widget 重叠）。
+ * Live 模式取字段缓存；Source 模式公式字段随预览插件一起卸载，这里回退为扫描。
+ */
 export function mathBlocksOf(state: EditorState): MathBlock[] {
-  return state.field(mathField, false)?.blocks ?? [];
+  const field = state.field(mathField, false);
+  return field ? field.blocks : parseMathBlocks(state);
+}
+
+/**
+ * 公式块里的 "=" / "---" 独占一行时会被 Markdown 当成 setext 标题下划线，
+ * 于是在 `$$...$$` 块中凭空多出一个内容为 "$$" 的假标题（大纲、锚点、标题样式都会受影响）。
+ *
+ * 判定：标题节点的最后一行（setext 下划线所在行）落在公式块内 → 假标题。
+ */
+export function isMathBlockHeading(
+  state: EditorState,
+  blocks: MathBlock[],
+  from: number,
+  to: number,
+): boolean {
+  if (blocks.length === 0) return false;
+  const lastLine = state.doc.lineAt(Math.max(from, Math.min(to, state.doc.length) - 1));
+  return blocks.some((b) => lastLine.from < b.to && lastLine.to > b.from);
 }
 
 /** 点击块级公式 widget 时，把光标放到公式内容中的可编辑位置 */

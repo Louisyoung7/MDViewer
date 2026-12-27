@@ -23,6 +23,29 @@ describe("parseAnchorHref", () => {
   });
 });
 
+describe("公式块中的假标题", () => {
+  const mathDoc = [
+    "# 第二章 信源与信息熵",
+    "",
+    "$$",
+    "\\begin{bmatrix} X \\\\ P \\end{bmatrix}",
+    "=",
+    "\\begin{bmatrix}",
+    "x_1 & x_2",
+    "\\end{bmatrix}",
+    "$$",
+    "",
+    "## 2. 信息熵与有记忆信源",
+  ].join("\n");
+
+  it("公式块里的 = 行被当成 setext 下划线时，不产生假标题 / 假锚点", () => {
+    const state = createMarkdownState(mathDoc);
+    const anchors = headingAnchorsOf(state);
+    expect(anchors.map((a) => a.text)).toEqual(["第二章 信源与信息熵", "2. 信息熵与有记忆信源"]);
+    expect(anchors.some((a) => a.text.includes("$"))).toBe(false);
+  });
+});
+
 describe("headingAnchorsOf / resolveAnchor", () => {
   const doc = [
     "# 快速开始",

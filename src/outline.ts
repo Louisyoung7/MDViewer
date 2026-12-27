@@ -1,6 +1,6 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
-import { findInlineMathInLine, renderMathInto } from "./math";
+import { findInlineMathInLine, isMathBlockHeading, mathBlocksOf, renderMathInto } from "./math";
 
 export interface Heading {
   level: number;
@@ -32,11 +32,14 @@ const CHEVRON_SVG = '<svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/
 export function extractHeadings(state: EditorState): Heading[] {
   const out: Heading[] = [];
   // 超长文档的后台解析可能尚未覆盖全文，这里强制补全到文档末尾，避免漏掉尾部标题
+  const mathBlocks = mathBlocksOf(state);
   const tree = ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
   tree.iterate({
     enter(ref) {
       const m = /^(ATXHeading|SetextHeading)([1-6])$/.exec(ref.name);
       if (!m) return;
+      // 公式块里的 "=" 行被当成 setext 下划线，产生的假标题不进大纲
+      if (isMathBlockHeading(state, mathBlocks, ref.from, ref.to)) return;
       const raw = state.sliceDoc(ref.from, ref.to);
       const text = raw
         .split("\n")[0]

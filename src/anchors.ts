@@ -8,6 +8,7 @@
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { isMathBlockHeading, mathBlocksOf } from "./math";
 
 export interface HeadingAnchor {
   level: number;
@@ -71,11 +72,14 @@ function scanHeadingAnchors(state: EditorState): { list: HeadingAnchor[]; comple
   const tree = full ?? syntaxTree(state);
   const used = new Set<string>();
   const list: HeadingAnchor[] = [];
+  const mathBlocks = mathBlocksOf(state);
 
   tree.iterate({
     enter(ref) {
       const m = /^(ATXHeading|SetextHeading)([1-6])$/.exec(ref.name);
       if (!m) return;
+      // 公式块里的 "=" 行被当成 setext 下划线，产生的假标题不进锚点索引
+      if (isMathBlockHeading(state, mathBlocks, ref.from, ref.to)) return;
       const raw = state.sliceDoc(ref.from, ref.to);
       const text = headingTextOf(raw, m[1].startsWith("ATX"));
       const base = slugifyHeading(text);

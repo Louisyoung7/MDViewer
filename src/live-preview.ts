@@ -36,7 +36,7 @@ import {
   parseCodeBlock,
 } from "./code-block";
 import { copyTextToClipboard, type EditorHost, isSafeLink, openExternalLink } from "./host";
-import { findInlineMathInLine, MathWidget, mathBlocksOf } from "./math";
+import { findInlineMathInLine, isMathBlockHeading, MathWidget, mathBlocksOf } from "./math";
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 import { createPreviewButton } from "./preview-window";
 import {
@@ -763,6 +763,8 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
         // ---- 块级标题 ----
         const hMatch = /^(ATXHeading|SetextHeading)([1-6])$/.exec(name);
         if (hMatch) {
+          // 公式块里的 "=" 行被当成 setext 下划线，产生的假标题不套标题样式
+          if (isMathBlockHeading(state, mathBlocks, nFrom, nTo)) return;
           const line = doc.lineAt(nFrom);
           addLineClass(line.number, `cm-md-h cm-md-h${hMatch[2]}`);
           const anchor = headingAnchors.get(line.from);

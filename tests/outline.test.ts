@@ -22,6 +22,28 @@ describe("extractHeadings", () => {
     const state = createMarkdownState("#\n");
     expect(extractHeadings(state)[0]?.text).toBe("(无标题)");
   });
+
+  it("公式块里的 = 行产生的假标题不进大纲", () => {
+    const state = createMarkdownState(
+      [
+        "# 第二章 信源与信息熵",
+        "",
+        "$$",
+        "\\begin{bmatrix} X \\\\ P \\end{bmatrix}",
+        "=",
+        "\\begin{bmatrix}",
+        "x_1 & x_2",
+        "\\end{bmatrix}",
+        "$$",
+        "",
+        "## 2. 信息熵与有记忆信源",
+      ].join("\n"),
+    );
+    expect(extractHeadings(state).map((h) => h.text)).toEqual([
+      "第二章 信源与信息熵",
+      "2. 信息熵与有记忆信源",
+    ]);
+  });
 });
 
 describe("Outline", () => {
