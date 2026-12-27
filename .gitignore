@@ -21,7 +21,5 @@ scripts/*.png
 Thumbs.db
 .idea/
 
-# VS Code：只提交调试扩展所需的配置
-.vscode/*
-!.vscode/launch.json
-!.vscode/tasks.json
+# VS Code：调试配置按机器定制（Windows / Ubuntu 的终端与任务不同），仅本地保留
+.vscode/
