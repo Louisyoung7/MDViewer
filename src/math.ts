@@ -8,7 +8,7 @@
  * - 语法保守：货币 `$5`、空格贴边、转义 `\$`、行内代码 / 代码块 / URL 内的 `$` 都不误判。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range, StateField } from "@codemirror/state";
+import { type EditorState, type Range, StateField, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { LazyRenderer } from "./lazy-render";
 
@@ -57,9 +57,20 @@ export function renderMathInto(
   display: boolean,
   raw: string,
 ): void {
+  const input = { tex: normalizeTex(tex), display };
+  // 命中缓存时同步写入：进入编辑态重建 widget 时不再先闪一下加载态 / 原始源码
+  const cached = katexRenderer.peek(input);
+  if (cached !== undefined) {
+    container.innerHTML = cached;
+    container.classList.remove("cm-md-math-loading", "cm-md-math-error");
+    container.classList.add("cm-md-math-rendered");
+    container.removeAttribute("title");
+    container.removeAttribute("data-math-error");
+    return;
+  }
   container.classList.add("cm-md-math-loading");
   container.textContent = raw;
-  void katexRenderer.render({ tex: normalizeTex(tex), display }, container, {
+  void katexRenderer.render(input, container, {
     onSuccess: () => {
       container.classList.remove("cm-md-math-loading", "cm-md-math-error");
       container.classList.add("cm-md-math-rendered");
@@ -89,6 +100,10 @@ export class MathWidget extends WidgetType {
     readonly raw: string,
     /** 闭合 `$$` 后不属于 TeX 的正文（如句号），渲染在公式右侧，不吞掉用户内容 */
     readonly suffix = "",
+    /** 编辑态：挂在源码块末尾、渲染在源码下方 */
+    readonly below = false,
+    /** 刚从非编辑态进入编辑态：仅这一次播放入场过渡，后续输入重建不重播 */
+    readonly enter = false,
   ) {
     super();
   }
@@ -97,12 +112,17 @@ export class MathWidget extends WidgetType {
       other.tex === this.tex &&
       other.display === this.display &&
       other.raw === this.raw &&
-      other.suffix === this.suffix
+      other.suffix === this.suffix &&
+      other.below === this.below
     );
   }
   toDOM() {
     const el = document.createElement(this.display ? "div" : "span");
     el.className = this.display ? "cm-md-math cm-md-math-block" : "cm-md-math cm-md-math-inline";
+    if (this.below) {
+      el.classList.add("cm-md-math-below");
+      if (this.enter) el.classList.add("cm-md-enter-below");
+    }
     if (this.suffix) {
       const mathEl = document.createElement("span");
       mathEl.className = "cm-md-math-content";
@@ -349,20 +369,42 @@ function computeActive(blocks: MathBlock[], state: EditorState): boolean[] {
   return blocks.map((b) => isBlockActive(b, state));
 }
 
-function buildMathDeco(blocks: MathBlock[], active: boolean[]): DecorationSet {
+function computeEntering(active: boolean[], previous: boolean[]): boolean[] {
+  return active.map((a, i) => a && !previous[i]);
+}
+
+function buildMathDeco(
+  blocks: MathBlock[],
+  active: boolean[],
+  doc: Text,
+  entering: boolean[] = [],
+): DecorationSet {
   const out: Range<Decoration>[] = [];
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
-    const widget = new MathWidget(b.tex, true, b.raw, b.suffix);
     if (active[i]) {
       // 编辑态：源码保留在上方可编辑并按源码色显示，公式继续渲染在源码下方（块末尾挂块级 widget）
       out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));
-      out.push(Decoration.widget({ block: true, side: 1, widget }).range(b.to));
+      if (entering[i]) {
+        // 仅在刚进入编辑态时挂入场类；后续输入重建 decor 不再加，避免每条新行重新淡入
+        const first = doc.lineAt(b.from).number;
+        const last = doc.lineAt(Math.max(b.from, b.to - 1)).number;
+        for (let n = first; n <= last; n++) {
+          out.push(Decoration.line({ class: "cm-md-enter-source" }).range(doc.line(n).from));
+        }
+      }
+      out.push(
+        Decoration.widget({
+          block: true,
+          side: 1,
+          widget: new MathWidget(b.tex, true, b.raw, b.suffix, true, entering[i] === true),
+        }).range(b.to),
+      );
     } else {
       out.push(
         Decoration.replace({
           block: true,
-          widget,
+          widget: new MathWidget(b.tex, true, b.raw, b.suffix),
         }).range(b.from, b.to),
       );
     }
@@ -374,8 +416,9 @@ function rebuildMath(
   blocks: MathBlock[],
   state: EditorState,
   active = computeActive(blocks, state),
+  entering: boolean[] = [],
 ): MathState {
-  return { blocks, deco: buildMathDeco(blocks, active), active };
+  return { blocks, deco: buildMathDeco(blocks, active, state.doc, entering), active };
 }
 
 function sameActive(a: boolean[], b: boolean[]): boolean {
@@ -412,12 +455,21 @@ export const mathField = StateField.define<MathState>({
       if (sameActive(active, value.active)) {
         return { blocks, deco: value.deco.map(tr.changes), active };
       }
-      return rebuildMath(blocks, tr.state, active);
+      return rebuildMath(blocks, tr.state, active, computeEntering(active, value.active));
     }
 
     const active = computeActive(value.blocks, tr.state);
     if (sameActive(active, value.active)) return value;
-    return { blocks: value.blocks, deco: buildMathDeco(value.blocks, active), active };
+    return {
+      blocks: value.blocks,
+      deco: buildMathDeco(
+        value.blocks,
+        active,
+        tr.state.doc,
+        computeEntering(active, value.active),
+      ),
+      active,
+    };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });

@@ -12,7 +12,13 @@
  * - 语法或渲染失败回退「代码块 + 错误提示」，点击即可进入源码修改，不影响继续编辑。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range, StateEffect, StateField } from "@codemirror/state";
+import {
+  type EditorState,
+  type Range,
+  StateEffect,
+  StateField,
+  type Text,
+} from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -419,6 +425,8 @@ class MermaidWidget extends WidgetType {
     readonly theme: MermaidTheme,
     /** 编辑态：挂在源码块下方继续渲染的图形 */
     readonly below = false,
+    /** 刚从非编辑态进入编辑态：仅这一次播放入场过渡，后续输入重建不重播 */
+    readonly enter = false,
   ) {
     super();
   }
@@ -432,6 +440,7 @@ class MermaidWidget extends WidgetType {
     wrap.className = this.below
       ? "cm-md-mermaid cm-md-mermaid-block cm-md-mermaid-below"
       : "cm-md-mermaid cm-md-mermaid-block";
+    if (this.below && this.enter) wrap.classList.add("cm-md-enter-below");
     wrap.dataset.mermaidState = "loading";
     wrap.dataset.mermaidTheme = this.theme.mode;
 
@@ -684,10 +693,16 @@ interface MermaidState {
   theme: MermaidTheme;
 }
 
+function computeEntering(active: boolean[], previous: boolean[]): boolean[] {
+  return active.map((a, i) => a && !previous[i]);
+}
+
 function buildMermaidDeco(
   blocks: MermaidBlock[],
   active: boolean[],
   theme: MermaidTheme,
+  doc: Text,
+  entering: boolean[] = [],
 ): DecorationSet {
   const out: Range<Decoration>[] = [];
   for (let i = 0; i < blocks.length; i++) {
@@ -695,11 +710,17 @@ function buildMermaidDeco(
     if (active[i]) {
       // 编辑态：源码保留在上方（代码块界面）并按源码色显示，图形继续渲染在源码下方（块末尾挂块级 widget）
       out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));
+      if (entering[i]) {
+        // 仅在刚进入编辑态时挂入场类；后续输入重建 decor 不再加，避免新行/代码块重新淡入
+        for (let n = b.firstLine; n <= b.lastLine; n++) {
+          out.push(Decoration.line({ class: "cm-md-enter-source" }).range(doc.line(n).from));
+        }
+      }
       out.push(
         Decoration.widget({
           block: true,
           side: 1,
-          widget: new MermaidWidget(b.code, theme, true),
+          widget: new MermaidWidget(b.code, theme, true, entering[i] === true),
         }).range(b.to),
       );
     } else {
@@ -720,7 +741,7 @@ function scanMermaid(state: EditorState, theme: MermaidTheme): MermaidState {
   return {
     blocks,
     active,
-    deco: buildMermaidDeco(blocks, active, theme),
+    deco: buildMermaidDeco(blocks, active, theme, state.doc),
     theme,
   };
 }
@@ -767,14 +788,25 @@ export const mermaidField = StateField.define<MermaidState>({
       if (sameActive(active, value.active)) {
         return { blocks, deco: value.deco.map(tr.changes), active, theme };
       }
-      return { blocks, deco: buildMermaidDeco(blocks, active, theme), active, theme };
+      return {
+        blocks,
+        deco: buildMermaidDeco(
+          blocks,
+          active,
+          theme,
+          tr.state.doc,
+          computeEntering(active, value.active),
+        ),
+        active,
+        theme,
+      };
     }
 
     if (themeChanged) {
       const active = value.blocks.map((b) => isMermaidBlockActive(b, tr.state));
       return {
         blocks: value.blocks,
-        deco: buildMermaidDeco(value.blocks, active, theme),
+        deco: buildMermaidDeco(value.blocks, active, theme, tr.state.doc),
         active,
         theme,
       };
@@ -784,7 +816,13 @@ export const mermaidField = StateField.define<MermaidState>({
     if (sameActive(active, value.active)) return value;
     return {
       blocks: value.blocks,
-      deco: buildMermaidDeco(value.blocks, active, theme),
+      deco: buildMermaidDeco(
+        value.blocks,
+        active,
+        theme,
+        tr.state.doc,
+        computeEntering(active, value.active),
+      ),
       active,
       theme,
     };
