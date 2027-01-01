@@ -28,6 +28,7 @@ import {
   takeActiveHeight,
 } from "./block-motion";
 import { type EditorHost, openExternalLink } from "./host";
+import { normalizeCssSize, parseHtmlImgTag } from "./html-inline";
 import {
   ALLOWED_ATTR_SET,
   ALLOWED_TAG_SET,
@@ -96,10 +97,9 @@ export interface HtmlBlockInfo {
   source: string;
 }
 
-/** 单行独立 `<img>` 由 live-preview.ts 的 ImageWidget 处理 */
+/** 单行独立 `<img>` 由 live-preview.ts 的 ImageWidget 处理（属性非法时不跳过，交给白名单渲染兜底） */
 function isStandaloneImage(raw: string): boolean {
-  const trimmed = raw.trim();
-  return /^<\s*img\b/i.test(trimmed) && />$/.test(trimmed);
+  return parseHtmlImgTag(raw) !== null;
 }
 
 /** 跨空行的容器标签（如 `<details>` 内含 Markdown 正文）在当前区域里不闭合时保持源码显示 */
@@ -145,8 +145,19 @@ export function collectHtmlGroups(state: EditorState): HtmlBlockInfo[] {
   };
 
   const root = tree.topNode;
+  const extraBlocks: HtmlBlockInfo[] = [];
   for (let ch = root.firstChild; ch; ch = ch.nextSibling) {
     if (ch.type.name !== "HTMLBlock") {
+      // 跨行独立 `<img>` 被 Lezer 解析成 Paragraph > HTMLTag（跨行标签插件无法直接 replace），
+      // 交给这里按块级 HTML 区域渲染，保持宽高 / 对齐属性并支持进入编辑态
+      if (ch.type.name === "Paragraph") {
+        const raw = state.sliceDoc(ch.from, ch.to);
+        if (raw.includes("\n") && parseHtmlImgTag(raw) !== null) {
+          const from = doc.lineAt(ch.from).from;
+          const to = doc.lineAt(Math.max(ch.from, ch.to - 1)).to;
+          extraBlocks.push({ from, to, source: doc.sliceString(from, to) });
+        }
+      }
       flush();
       continue;
     }
@@ -163,6 +174,7 @@ export function collectHtmlGroups(state: EditorState): HtmlBlockInfo[] {
     run.push({ from: ch.from, to: ch.to, raw });
   }
   flush();
+  blocks.push(...extraBlocks);
   blocks.sort((a, b) => a.from - b.from || a.to - b.to);
   return blocks;
 }
@@ -203,6 +215,12 @@ function decorateHtmlContent(root: HTMLElement, host: EditorHost): void {
     img.setAttribute("loading", "lazy");
     img.setAttribute("decoding", "async");
     img.classList.add("cm-md-html-img");
+    // 保留显式宽高（只给宽度时保持纵横比）
+    const width = normalizeCssSize(img.getAttribute("width") ?? undefined);
+    const height = normalizeCssSize(img.getAttribute("height") ?? undefined);
+    if (width) img.style.width = width;
+    if (height) img.style.height = height;
+    else if (width) img.style.height = "auto";
     // 与 Markdown 引用图片一致：SVG 图片在暗色主题下由 CSS 滤镜反转
     if (/\.svg(?:[?#]|$)/i.test(resolved) || /^data:image\/svg\+xml/i.test(resolved)) {
       img.classList.add("cm-md-image-svg");

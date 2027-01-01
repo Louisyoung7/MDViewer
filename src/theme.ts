@@ -185,6 +185,25 @@ export const editorTheme = EditorView.theme(
     ".cm-md-link:hover": { textDecoration: "underline" },
     ".cm-md-sub": { fontSize: "0.75em" },
     ".cm-md-sup": { fontSize: "0.75em", verticalAlign: "super" },
+    // 行内 HTML 标签语义（与既有 Markdown 语义样式保持同一视觉语言）
+    ".cm-md-html-u": { textDecoration: "underline", textUnderlineOffset: "2px" },
+    ".cm-md-html-mark": {
+      backgroundColor: "var(--mark-bg)",
+      color: "var(--fg-strong)",
+      borderRadius: "3px",
+      padding: "0 2px",
+    },
+    ".cm-md-html-kbd": {
+      backgroundColor: "var(--code-bg)",
+      color: "var(--fg-strong)",
+      fontFamily:
+        'var(--md-code-font-family, "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace)',
+      fontSize: "0.88em",
+      borderRadius: "4px",
+      border: "1px solid var(--table-border)",
+      padding: "1px 5px",
+    },
+    ".cm-md-html-small": { fontSize: "0.85em" },
 
     // ---- 图片 ----
     ".cm-md-image-wrap": {
@@ -209,6 +228,15 @@ export const editorTheme = EditorView.theme(
       color: "var(--fg-dim)",
       fontSize: "0.9em",
       fontStyle: "italic",
+    },
+    // HTML <img> 对齐：左右浮动 / 居中，其余值作为 vertical-align
+    ".cm-md-image-wrap.cm-md-image-align-left": { float: "left", marginRight: "8px" },
+    ".cm-md-image-wrap.cm-md-image-align-right": { float: "right", marginLeft: "8px" },
+    ".cm-md-image-wrap.cm-md-image-align-center": {
+      display: "block",
+      width: "fit-content",
+      marginLeft: "auto",
+      marginRight: "auto",
     },
 
     // ---- HTML 区块（README 头部徽章 / 居中排版等）----
@@ -539,6 +567,8 @@ export const editorTheme = EditorView.theme(
     ".cm-md-codeblock.cm-md-code-last": { borderRadius: "0 0 6px 6px" },
     // 结束围栏行折叠为零高度
     ".cm-md-code-tail": { height: "0", lineHeight: "0", overflow: "hidden" },
+    // 跨行 HTML 注释渲染态折叠为零高度，光标所在行恢复显示源码
+    ".cm-md-comment-hidden": { height: "0", lineHeight: "0", overflow: "hidden" },
     // 代码块底色放在 ::before 且层级压到选区层（CM 选区层默认 z-index -2）之下：
     // 选区高亮仍在文字下方，但能盖住代码块底色，不会出现「高亮被压在渲染内容下面」
     ".cm-md-code-head::before, .cm-md-codeblock::before": {
@@ -741,6 +771,23 @@ export const editorTheme = EditorView.theme(
     ".cm-md-table a": { color: "var(--accent)", textDecoration: "none" },
     ".cm-md-table a:hover": { textDecoration: "underline" },
     ".cm-md-table del": { color: "var(--fg-dim)" },
+    ".cm-md-table kbd": {
+      padding: "1px 4px",
+      borderRadius: "3px",
+      border: "1px solid var(--table-border)",
+      backgroundColor: "var(--code-bg)",
+      color: "var(--fg-strong)",
+      fontSize: "12px",
+    },
+    ".cm-md-table mark": {
+      backgroundColor: "var(--mark-bg)",
+      color: "var(--fg-strong)",
+      padding: "0 2px",
+      borderRadius: "3px",
+    },
+    ".cm-md-table u": { textDecoration: "underline", textUnderlineOffset: "2px" },
+    ".cm-md-table small": { fontSize: "0.85em" },
+    ".cm-md-table img": { maxWidth: "100%", height: "auto", verticalAlign: "middle" },
     ".cm-md-table": {
       width: "100%",
       borderCollapse: "collapse",

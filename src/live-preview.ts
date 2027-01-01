@@ -42,7 +42,17 @@ import {
   parseCodeBlock,
 } from "./code-block";
 import { copyTextToClipboard, type EditorHost, isSafeLink, openExternalLink } from "./host";
-import { INLINE_HTML_TAG_STYLE } from "./html-policy";
+import {
+  findInlineHtmlLinkAt,
+  type HtmlImageDims,
+  type InlineHtmlTag,
+  pairInlineHtmlTags,
+  parseHtmlImgAttrs,
+  parseHtmlImgTag,
+  parseHtmlTag,
+  parseInlineHtmlTag,
+} from "./html-inline";
+import { ATOMIC_INLINE_TAGS, INLINE_HTML_RENDER_MAP, isAllowedSrc } from "./html-policy";
 import {
   findInlineMathInLine,
   type InlineMathMatch,
@@ -124,6 +134,7 @@ function activeImageDecoration(
   src: string,
   title: string,
   prevSelection: EditorSelection | null = null,
+  dims: HtmlImageDims | null = null,
 ): Range<Decoration> {
   const line = doc.lineAt(from);
   const before = line.text.slice(0, from - line.from);
@@ -132,7 +143,7 @@ function activeImageDecoration(
   // 只在刚进入编辑态、且图片独占一行（有下方块高度变化）时播放入场过渡
   const entering = below && prevSelection !== null && !touches(prevSelection, from, to);
   return Decoration.widget({
-    widget: new ImageWidget(alt, src, title, below, entering),
+    widget: new ImageWidget(alt, src, title, below, entering, dims),
     side: 1,
   }).range(to);
 }
@@ -162,25 +173,10 @@ function parseImageSyntax(raw: string): { alt: string; src: string; title: strin
   return { alt, src, title };
 }
 
-/** 解析 HTML <img> 标签属性（仅用于单行独立 HTMLBlock，不渲染任意 HTML） */
-function parseHtmlImgTag(raw: string): { src: string; alt: string; title: string } | null {
-  if (!/^<\s*img\b/i.test(raw) || !/>$/.test(raw)) return null;
-  const body = raw.replace(/^<\s*img\b/i, "").replace(/\/?>\s*$/, "");
-  const attrs: Record<string, string> = {};
-  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-  let m = re.exec(body);
-  while (m) {
-    attrs[m[1].toLowerCase()] = (m[2] ?? m[3] ?? m[4] ?? "")
-      .replace(/&amp;/g, "&")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'");
-    m = re.exec(body);
-  }
-  const src = attrs.src?.trim();
-  if (!src) return null;
-  return { src, alt: attrs.alt ?? "", title: attrs.title ?? "" };
+/** 解析 HTML <img> 标签属性并保留宽高 / 对齐（单行独立标签与行内标签共用） */
+function htmlImageDimsOf(attrs: HtmlImageDims): HtmlImageDims | null {
+  if (!attrs.width && !attrs.height && !attrs.align) return null;
+  return { width: attrs.width, height: attrs.height, align: attrs.align };
 }
 
 /** 行内图片 widget：懒加载、失败回退为替代文字 */
@@ -192,6 +188,8 @@ class ImageWidget extends WidgetType {
     readonly below = false,
     /** 刚从渲染态进入编辑态：仅这一次播放入场过渡 */
     readonly enter = false,
+    /** HTML <img> 的宽高与对齐（Markdown 图片为 null） */
+    readonly dims: HtmlImageDims | null = null,
   ) {
     super();
   }
@@ -199,12 +197,21 @@ class ImageWidget extends WidgetType {
   private motionKey() {
     return `image:${this.src}\u0000${this.alt}\u0000${this.title}`;
   }
+  private sameDims(other: HtmlImageDims | null): boolean {
+    if (!other || !this.dims) return other === this.dims;
+    return (
+      other.width === this.dims.width &&
+      other.height === this.dims.height &&
+      other.align === this.dims.align
+    );
+  }
   eq(other: ImageWidget) {
     return (
       other.src === this.src &&
       other.alt === this.alt &&
       other.title === this.title &&
-      other.below === this.below
+      other.below === this.below &&
+      this.sameDims(other.dims)
     );
   }
   toDOM(view: EditorView) {
@@ -219,6 +226,19 @@ class ImageWidget extends WidgetType {
     img.loading = "lazy";
     img.decoding = "async";
     if (this.title) img.title = this.title;
+    if (this.dims) {
+      const { width, height, align } = this.dims;
+      if (width) img.style.width = width;
+      if (height) img.style.height = height;
+      else if (width) img.style.height = "auto";
+      if (!this.below && align) {
+        if (align === "left" || align === "right" || align === "center") {
+          wrap.classList.add(`cm-md-image-align-${align}`);
+        } else {
+          wrap.style.verticalAlign = align;
+        }
+      }
+    }
     const fallback = document.createElement("span");
     fallback.className = "cm-md-image-fallback";
     fallback.hidden = true;
@@ -273,6 +293,39 @@ class ImageWidget extends WidgetType {
     if (this.below) rememberActiveBlock(this.motionKey(), dom);
   }
   /** 允许点击图片后把光标放进源码（露出 Markdown 语法） */
+  ignoreEvent() {
+    return false;
+  }
+}
+
+/** 行内 `<br>`：渲染为真正的换行元素，并告知 CM 该 widget 引入一个换行 */
+class HtmlBrWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  get lineBreaks() {
+    return 1;
+  }
+  toDOM() {
+    const br = document.createElement("br");
+    br.className = "cm-md-html-br";
+    return br;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+/** 行内 `<wbr>`：可选断行点 */
+class HtmlWbrWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const wbr = document.createElement("wbr");
+    wbr.className = "cm-md-html-wbr";
+    return wbr;
+  }
   ignoreEvent() {
     return false;
   }
@@ -480,56 +533,10 @@ const CONTENT_STYLE: Record<string, string> = {
 };
 
 /**
- * Lezer 把 `<sub>…</sub>` 解析成 Paragraph 内两个独立的 HTMLTag 节点，中间文本
- * 不属于任何节点；GFM 的 `~…~` 才走 Subscript 节点。这里补齐 HTML 标签这一路。
- * 标签 -> 语义 class 的策略表统一在 html-policy.ts，随行内 HTML 渲染扩展复用。
+ * 行内 HTML 标签的解析与配对统一在 html-inline.ts（与表格单元格共用）。
+ * 这里保留导出以兼容既有调用方与单测。
  */
-export interface InlineHtmlTag {
-  name: string;
-  from: number;
-  to: number;
-  closing: boolean;
-  parent: SyntaxNode | null;
-}
-
-/**
- * 从一段源码里解析出成对的 HTMLTag 节点并配对。
- * - 大小写不敏感，允许 `< sub >` 这类空格
- * - 只在同一个父节点内按栈配对（避免跨段落误配），忽略未闭合 / 多余的闭标签
- * - 非白名单标签（img / a / svg 等）直接跳过
- */
-export function pairInlineHtmlTags(
-  tags: InlineHtmlTag[],
-  allowed: Readonly<Record<string, string>> = INLINE_HTML_TAG_STYLE,
-): Array<{ open: InlineHtmlTag; close: InlineHtmlTag; cls: string }> {
-  const stacks = new Map<SyntaxNode | null, Map<string, InlineHtmlTag[]>>();
-  const pairs: Array<{ open: InlineHtmlTag; close: InlineHtmlTag; cls: string }> = [];
-  for (const tag of tags) {
-    if (!(tag.name in allowed)) continue;
-    let byName = stacks.get(tag.parent);
-    if (!byName) {
-      byName = new Map();
-      stacks.set(tag.parent, byName);
-    }
-    if (!tag.closing) {
-      const stack = byName.get(tag.name) ?? [];
-      stack.push(tag);
-      byName.set(tag.name, stack);
-    } else {
-      const stack = byName.get(tag.name);
-      const open = stack?.pop();
-      if (open) pairs.push({ open, close: tag, cls: allowed[tag.name] });
-    }
-  }
-  return pairs;
-}
-
-/** 解析 HTMLTag 节点的源码文本 -> 标签信息；非格式化标签返回 null */
-export function parseInlineHtmlTag(raw: string): { name: string; closing: boolean } | null {
-  const m = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>$/.exec(raw.trim());
-  if (!m) return null;
-  return { closing: m[1] === "/", name: m[2].toLowerCase() };
-}
+export { type InlineHtmlTag, pairInlineHtmlTags, parseInlineHtmlTag };
 
 /** 这些语法节点内部的 `$` 不解析为行内公式（代码、URL、HTML） */
 const SKIP_INLINE_MATH = new Set([
@@ -765,8 +772,9 @@ function buildDecorations(
       return false;
     };
 
-    // 行内 HTML 格式化标签（<sub>/<sup>）：收集本可见范围内的 HTMLTag 节点
+    // 行内 HTML：收集本可见范围内的 HTMLTag 节点与注释区间（稍后统一配对 / 渲染）
     const inlineTags: InlineHtmlTag[] = [];
+    const inlineOpaque: Array<[number, number]> = [];
 
     tree.iterate({
       from,
@@ -789,12 +797,42 @@ function buildDecorations(
           if (!isContainer && !(name in CONTENT_STYLE)) return false;
         }
 
-        // ---- 行内 HTML 格式化标签：收集 <sub>/<sup> 等，稍后按父节点配对 ----
-        // 只在非公式区收集；HTMLTag 不产生自身 decoration，避免与其他分支重叠。
+        // ---- HTML 注释：渲染态隐藏，光标进入所在段落 / 行时露出源码 ----
+        if (name === "Comment") {
+          inlineOpaque.push([nFrom, nTo]);
+          const parent = ref.node.parent;
+          const active = parent ? touches(sel, parent.from, parent.to) : touches(sel, nFrom, nTo);
+          if (active) out.push(mark("cm-md-source").range(nFrom, nTo));
+          else out.push(hide.range(nFrom, nTo));
+          return;
+        }
+        if (name === "CommentBlock") {
+          inlineOpaque.push([nFrom, nTo]);
+          const first = doc.lineAt(nFrom).number;
+          const last = doc.lineAt(Math.max(nFrom, nTo - 1)).number;
+          if (first === last) {
+            if (activeLines.has(first)) out.push(mark("cm-md-source").range(nFrom, nTo));
+            else out.push(hide.range(nFrom, nTo));
+          } else {
+            // 跨行注释：按行折叠为零高度，避免多行 replace 触发「不能由插件替换换行」
+            for (let ln = first; ln <= last; ln++) {
+              const line = doc.line(ln);
+              if (activeLines.has(ln)) {
+                if (line.to > line.from) out.push(mark("cm-md-source").range(line.from, line.to));
+              } else {
+                addLineClass(ln, "cm-md-comment-hidden");
+              }
+            }
+          }
+          return false;
+        }
+
+        // ---- 行内 HTML 标签：收集后按父节点配对，统一处理成对 / 原子标签 ----
         if (name === "HTMLTag") {
-          const parsed = parseInlineHtmlTag(state.sliceDoc(nFrom, nTo));
+          const parsed = parseHtmlTag(state.sliceDoc(nFrom, nTo));
           if (parsed) {
             inlineTags.push({ ...parsed, from: nFrom, to: nTo, parent: ref.node.parent });
+            inlineOpaque.push([nFrom, nTo]);
           }
           return;
         }
@@ -808,17 +846,27 @@ function buildDecorations(
             if (tag) {
               let src = tag.src;
               if (host.resolveImageSrc) src = host.resolveImageSrc(src);
-              if (!/^\s*javascript:/i.test(src)) {
+              if (isAllowedSrc(src)) {
+                const dims = htmlImageDimsOf(tag);
                 if (!touches(sel, nFrom, nTo)) {
                   out.push(
                     Decoration.replace({
-                      widget: new ImageWidget(tag.alt, src, tag.title),
+                      widget: new ImageWidget(tag.alt, src, tag.title, false, false, dims),
                     }).range(nFrom, nTo),
                   );
                 } else {
                   out.push(mark("cm-md-source").range(nFrom, nTo));
                   out.push(
-                    activeImageDecoration(doc, nFrom, nTo, tag.alt, src, tag.title, prevSelection),
+                    activeImageDecoration(
+                      doc,
+                      nFrom,
+                      nTo,
+                      tag.alt,
+                      src,
+                      tag.title,
+                      prevSelection,
+                      dims,
+                    ),
                   );
                 }
               }
@@ -1051,23 +1099,77 @@ function buildDecorations(
     });
 
     // ---- 行内 HTML 标签配对：隐藏标签字面量 + 给内容加语义样式 ----
-    for (const { open, close, cls } of pairInlineHtmlTags(inlineTags)) {
-      const parent = open.parent;
-      const active = parent ? touches(sel, parent.from, parent.to) : false;
-      const showSource = active;
+    const inlineExclusions: Array<[number, number]> = [...visibleMath, ...inlineOpaque];
+    const activeParentCache = new Map<SyntaxNode | null, boolean>();
+    const isParentActive = (parent: SyntaxNode | null): boolean => {
+      if (!parent) return false;
+      const cached = activeParentCache.get(parent);
+      if (cached !== undefined) return cached;
+      const active = touches(sel, parent.from, parent.to);
+      activeParentCache.set(parent, active);
+      return active;
+    };
+    const pairs = pairInlineHtmlTags(inlineTags, INLINE_HTML_RENDER_MAP);
+    const pairedPositions = new Set<number>();
+    for (const { open, close, cls } of pairs) {
+      pairedPositions.add(open.from);
+      pairedPositions.add(close.from);
+      const active = isParentActive(open.parent);
       // 标签字面量：非编辑态隐藏，光标进入所在段落则露源码
       for (const tag of [open, close]) {
-        if (showSource) out.push(mark("cm-md-source").range(tag.from, tag.to));
+        if (active) out.push(mark("cm-md-source").range(tag.from, tag.to));
         else out.push(hide.range(tag.from, tag.to));
       }
-      // 中间内容：裁掉公式区间后套用样式；覆盖已有内容样式时以本标签为准
+      // 中间内容：裁掉公式、HTML 标签与注释区间后套用样式；覆盖已有内容样式时以本标签为准
       const contentFrom = open.to;
       const contentTo = close.from;
       if (contentTo > contentFrom) {
-        for (const [a, b] of subtractRanges(contentFrom, contentTo, visibleMath)) {
+        for (const [a, b] of subtractRanges(contentFrom, contentTo, inlineExclusions)) {
           out.push(mark(cls).range(a, b));
         }
       }
+    }
+
+    // ---- 原子行内标签（<br> / <img> / <wbr>）：替换为无内容 widget ----
+    for (const tag of inlineTags) {
+      if (tag.closing || !ATOMIC_INLINE_TAGS.has(tag.name)) continue;
+      if (pairedPositions.has(tag.from)) continue;
+      // 跨行原子标签（如独立多行 <img>）由块级 html-block 接管，插件内不跨行 replace
+      const firstLn = doc.lineAt(tag.from).number;
+      const lastLn = doc.lineAt(Math.max(tag.from, tag.to - 1)).number;
+      if (firstLn !== lastLn) continue;
+      const active = isParentActive(tag.parent);
+      if (tag.name === "img") {
+        const attrs = tag.attrs ? parseHtmlImgAttrs(tag.attrs) : null;
+        if (!attrs) continue;
+        if (active) {
+          out.push(mark("cm-md-source").range(tag.from, tag.to));
+          continue;
+        }
+        let src = attrs.src;
+        if (host.resolveImageSrc) src = host.resolveImageSrc(src);
+        if (!isAllowedSrc(src)) continue;
+        out.push(
+          Decoration.replace({
+            widget: new ImageWidget(
+              attrs.alt,
+              src,
+              attrs.title,
+              false,
+              false,
+              htmlImageDimsOf(attrs),
+            ),
+          }).range(tag.from, tag.to),
+        );
+        continue;
+      }
+      // <br> / <wbr>
+      if (active) {
+        out.push(mark("cm-md-source").range(tag.from, tag.to));
+        continue;
+      }
+      const widget = tag.name === "br" ? new HtmlBrWidget() : new HtmlWbrWidget();
+      out.push(Decoration.replace({ widget }).range(tag.from, tag.to));
     }
   }
 
@@ -1181,7 +1283,7 @@ export function createLivePreview(host: EditorHost): Extension {
       if (event.button !== 0) return false;
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (pos == null) return false;
-      const link = findLinkAt(view.state, pos);
+      const link = findLinkAt(view.state, pos) ?? findInlineHtmlLinkAt(view.state, pos);
       if (!link) return false;
       // 只有真正点到链接文字才触发；点击同一行空白处保持普通光标 / 选区行为
       if (!isPointOnLinkText(view, link.from, link.to, event.clientX, event.clientY)) {

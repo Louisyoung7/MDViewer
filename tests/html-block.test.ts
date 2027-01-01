@@ -135,4 +135,25 @@ describe("HTML 字段渲染", () => {
     expect(block?.textContent).not.toContain("window.__xss");
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
   });
+
+  it("跨行独立 img 按块级 HTML 渲染并保留显式宽高", async () => {
+    const doc = [
+      "<img",
+      '  src="a.png"',
+      '  alt="图"',
+      '  width="96"',
+      '  height="48"',
+      '  align="center">',
+    ].join("\n");
+    expect(collectHtmlGroups(createMarkdownState(doc))).toHaveLength(1);
+    const v = mount(doc, (src) => `resolved:${src}`);
+    await vi.waitFor(() => {
+      expect(
+        v.contentDOM.querySelector(".cm-md-html-block img.cm-md-html-img")?.getAttribute("src"),
+      ).toBe("resolved:a.png");
+    });
+    const img = v.contentDOM.querySelector(".cm-md-html-block img") as HTMLImageElement | null;
+    expect(img?.style.width).toBe("96px");
+    expect(img?.style.height).toBe("48px");
+  });
 });

@@ -12,7 +12,21 @@ import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { parseAnchorHref } from "./anchors";
 import type { EditorHost } from "./host";
-import { isAllowedHref } from "./html-policy";
+import {
+  type HtmlImageAttrs,
+  htmlInlineElementTag,
+  type InlineHtmlTag,
+  type ParsedHtmlTag,
+  pairInlineHtmlTags,
+  parseHtmlImgAttrs,
+  parseHtmlTag,
+} from "./html-inline";
+import {
+  ATOMIC_INLINE_TAGS,
+  INLINE_HTML_RENDER_MAP,
+  isAllowedHref,
+  isAllowedSrc,
+} from "./html-policy";
 import { findInlineMathInLine, renderMathInto } from "./math";
 
 export type Align = "left" | "center" | "right";
@@ -22,87 +36,247 @@ export const refreshTablesEffect = StateEffect.define<null>();
 
 /* ---------------- 单元格内联格式渲染 ---------------- */
 
-/** 只识别表格单元格里最常用的一组内联标记；行内代码优先，不嵌套解析 */
-const INLINE_TOKEN =
-  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(_[^_\n]+_)|(\[[^\]\n]+\]\([^)\s]+\))/g;
+/**
+ * 单元格内联标记：行内代码优先；其次粗体 / 删除线 / 斜体 / 链接；
+ * 最后匹配 HTML 注释与行内标签（HTML 标签放在后面，避免抢走 Markdown 语法）。
+ * 带引号的属性值允许包含 `>`。
+ */
+const INLINE_TOKEN_SOURCE =
+  "(`[^`\\n]+`)|(\\*\\*[^*\\n]+\\*\\*)|(~~[^~\\n]+~~)|(\\*[^*\\n]+\\*)|(_[^_\\n]+_)|(\\[[^\\]\\n]+\\]\\([^)\\s]+\\))|(<!--[\\s\\S]*?-->)|(<\\/?[a-zA-Z](?:[^>\"']|\"[^\"]*\"|'[^']*')*>)";
+
+type InlineToken =
+  | { kind: "text"; text: string }
+  | { kind: "math"; tex: string; source: string }
+  | { kind: "markdown"; token: string }
+  | { kind: "comment" }
+  | { kind: "html"; from: number; to: number; tag: ParsedHtmlTag };
+
+function tokenizeMarkup(chunk: string, base: number): InlineToken[] {
+  const re = new RegExp(INLINE_TOKEN_SOURCE, "g");
+  const tokens: InlineToken[] = [];
+  let last = 0;
+  let m = re.exec(chunk);
+  while (m) {
+    if (m.index > last) tokens.push({ kind: "text", text: chunk.slice(last, m.index) });
+    const raw = m[0];
+    if (raw.startsWith("<!--")) {
+      tokens.push({ kind: "comment" });
+    } else if (raw.startsWith("<")) {
+      const tag = parseHtmlTag(raw);
+      if (tag)
+        tokens.push({ kind: "html", from: base + m.index, to: base + m.index + raw.length, tag });
+      else tokens.push({ kind: "text", text: raw });
+    } else {
+      tokens.push({ kind: "markdown", token: raw });
+    }
+    last = m.index + raw.length;
+    m = re.exec(chunk);
+  }
+  if (last < chunk.length) tokens.push({ kind: "text", text: chunk.slice(last) });
+  return tokens;
+}
+
+/** 表格里的链接节点：外链交给宿主打开，文内锚点派发 md-anchor 事件 */
+function createTableAnchor(url: string, host: EditorHost): HTMLAnchorElement | null {
+  if (!isAllowedHref(url)) return null;
+  const a = document.createElement("a");
+  a.className = "cm-md-table-link";
+  a.href = url;
+  if (parseAnchorHref(url) === null) {
+    a.rel = "noopener noreferrer";
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (host.openLink) host.openLink(url);
+      else window.open(url, "_blank", "noopener,noreferrer");
+    });
+  } else {
+    // 文档内锚点：交给页面顶层统一处理（与既有锚点导航一致）
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      a.dispatchEvent(new CustomEvent("md-anchor", { detail: url, bubbles: true }));
+    });
+  }
+  return a;
+}
+
+function createTableImage(attrs: HtmlImageAttrs, host: EditorHost): HTMLImageElement | null {
+  let src = attrs.src;
+  if (host.resolveImageSrc) src = host.resolveImageSrc(src);
+  if (!isAllowedSrc(src)) return null;
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = attrs.alt;
+  img.loading = "lazy";
+  img.decoding = "async";
+  if (attrs.title) img.title = attrs.title;
+  if (attrs.width) img.style.width = attrs.width;
+  if (attrs.height) img.style.height = attrs.height;
+  else if (attrs.width) img.style.height = "auto";
+  if (attrs.align === "left") {
+    img.style.float = "left";
+    img.style.marginRight = "6px";
+  } else if (attrs.align === "right") {
+    img.style.float = "right";
+    img.style.marginLeft = "6px";
+  } else if (attrs.align === "center") {
+    img.style.display = "block";
+    img.style.marginLeft = "auto";
+    img.style.marginRight = "auto";
+  } else if (attrs.align) {
+    img.style.verticalAlign = attrs.align;
+  }
+  return img;
+}
 
 /**
- * 先切出行内公式，再对非公式片段解析其它内联标记。
- * 若反过来，`$T_s=1/R_B$` 里的成对下划线会先被 `_..._` 斜体规则吃掉，公式被拆散。
+ * 把一段单元格文本渲染为 DOM：先切出数学公式，再统一 tokenize Markdown 与 HTML，
+ * 成对 HTML 标签按栈配对（未闭合 / 多余标签保持原文），原子标签渲染为真实元素。
  */
 function appendInline(parent: Node, text: string, depth: number, host: EditorHost): void {
+  const tokens: InlineToken[] = [];
   const matches = text.includes("$") ? findInlineMathInLine(text, 0, []) : [];
   let cursor = 0;
   for (const m of matches) {
-    if (m.from > cursor) appendMarkup(parent, text.slice(cursor, m.from), depth, host);
-    const span = document.createElement("span");
-    span.className = "cm-md-math cm-md-math-inline";
-    renderMathInto(span, m.tex, false, text.slice(m.from, m.to));
-    parent.appendChild(span);
+    if (m.from > cursor) tokens.push(...tokenizeMarkup(text.slice(cursor, m.from), cursor));
+    tokens.push({ kind: "math", tex: m.tex, source: text.slice(m.from, m.to) });
     cursor = m.to;
   }
-  if (cursor < text.length) appendMarkup(parent, text.slice(cursor), depth, host);
+  if (cursor < text.length) tokens.push(...tokenizeMarkup(text.slice(cursor), cursor));
+  renderInlineTokens(parent, tokens, depth, host);
 }
 
-/** 非公式片段：粗体 / 斜体 / 行内代码 / 删除线 / 链接 */
-function appendMarkup(parent: Node, text: string, depth: number, host: EditorHost): void {
-  const re = new RegExp(INLINE_TOKEN.source, "g");
-  let last = 0;
-  let m = re.exec(text);
-  while (m) {
-    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
-    const token = m[0];
-    if (token.startsWith("`")) {
+/** 把 token 流建成 DOM；HTML 元素栈与 Markdown 递归渲染共用同一个当前容器 */
+function renderInlineTokens(
+  parent: Node,
+  tokens: InlineToken[],
+  depth: number,
+  host: EditorHost,
+): void {
+  const htmlTags: InlineHtmlTag[] = [];
+  const tokenIndexByFrom = new Map<number, number>();
+  tokens.forEach((token, index) => {
+    if (token.kind !== "html") return;
+    htmlTags.push({
+      name: token.tag.name,
+      from: token.from,
+      to: token.to,
+      closing: token.tag.closing,
+      selfClosing: token.tag.selfClosing,
+      attrs: token.tag.attrs,
+      raw: token.tag.raw,
+      parent: null,
+    });
+    tokenIndexByFrom.set(token.from, index);
+  });
+  const openPairs = new Map<number, { name: string }>();
+  const closePairs = new Set<number>();
+  for (const pair of pairInlineHtmlTags(htmlTags, INLINE_HTML_RENDER_MAP)) {
+    const openIdx = tokenIndexByFrom.get(pair.open.from);
+    const closeIdx = tokenIndexByFrom.get(pair.close.from);
+    if (openIdx === undefined || closeIdx === undefined) continue;
+    openPairs.set(openIdx, { name: pair.open.name });
+    closePairs.add(closeIdx);
+  }
+
+  const stack: Array<{ name: string; el: HTMLElement }> = [];
+  const current = (): Node => (stack.length > 0 ? stack[stack.length - 1].el : parent);
+
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.kind === "text") {
+      current().appendChild(document.createTextNode(token.text));
+      continue;
+    }
+    if (token.kind === "comment") continue;
+    if (token.kind === "math") {
+      const span = document.createElement("span");
+      span.className = "cm-md-math cm-md-math-inline";
+      renderMathInto(span, token.tex, false, token.source);
+      current().appendChild(span);
+      continue;
+    }
+    if (token.kind === "html") {
+      const openPair = openPairs.get(index);
+      if (openPair) {
+        const el = document.createElement(htmlInlineElementTag(openPair.name));
+        if (openPair.name === "code") el.className = "cm-md-table-code";
+        if (openPair.name === "a") {
+          const anchor = createTableAnchor(token.tag.attrs.href?.trim() ?? "", host);
+          if (!anchor) {
+            current().appendChild(document.createTextNode(token.tag.raw));
+            continue;
+          }
+          current().appendChild(anchor);
+          stack.push({ name: "a", el: anchor });
+          continue;
+        }
+        current().appendChild(el);
+        stack.push({ name: openPair.name, el });
+        continue;
+      }
+      if (closePairs.has(index)) {
+        let matched = false;
+        for (let i = stack.length - 1; i >= 0; i--) {
+          if (stack[i].name === token.tag.name) {
+            stack.length = i;
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) current().appendChild(document.createTextNode(token.tag.raw));
+        continue;
+      }
+      if (!token.tag.closing && ATOMIC_INLINE_TAGS.has(token.tag.name)) {
+        if (token.tag.name === "img") {
+          const attrs = parseHtmlImgAttrs(token.tag.attrs);
+          const img = attrs ? createTableImage(attrs, host) : null;
+          if (img) {
+            current().appendChild(img);
+            continue;
+          }
+        } else {
+          current().appendChild(document.createElement(token.tag.name));
+          continue;
+        }
+      }
+      // 未配对 / 不支持的标签：按源码显示，避免内容消失
+      current().appendChild(document.createTextNode(token.tag.raw));
+      continue;
+    }
+    // ---- Markdown 内联标记 ----
+    const raw = token.token;
+    if (raw.startsWith("`")) {
       const code = document.createElement("code");
       code.className = "cm-md-table-code";
-      code.textContent = token.slice(1, -1);
-      parent.appendChild(code);
-    } else if (token.startsWith("**")) {
+      code.textContent = raw.slice(1, -1);
+      current().appendChild(code);
+    } else if (raw.startsWith("**")) {
       const el = document.createElement("strong");
-      appendInlineOrText(el, token.slice(2, -2), depth, host);
-      parent.appendChild(el);
-    } else if (token.startsWith("~~")) {
+      appendInlineOrText(el, raw.slice(2, -2), depth, host);
+      current().appendChild(el);
+    } else if (raw.startsWith("~~")) {
       const el = document.createElement("del");
-      appendInlineOrText(el, token.slice(2, -2), depth, host);
-      parent.appendChild(el);
-    } else if (token.startsWith("*") || token.startsWith("_")) {
+      appendInlineOrText(el, raw.slice(2, -2), depth, host);
+      current().appendChild(el);
+    } else if (raw.startsWith("*") || raw.startsWith("_")) {
       const el = document.createElement("em");
-      appendInlineOrText(el, token.slice(1, -1), depth, host);
-      parent.appendChild(el);
+      appendInlineOrText(el, raw.slice(1, -1), depth, host);
+      current().appendChild(el);
     } else {
-      const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
+      const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(raw);
       const url = link?.[2] ?? "";
-      if (link && isAllowedHref(url)) {
-        const a = document.createElement("a");
-        a.className = "cm-md-table-link";
-        a.textContent = link[1];
-        a.href = url;
-        if (parseAnchorHref(url) === null) {
-          a.rel = "noopener noreferrer";
-          a.addEventListener("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (host.openLink) host.openLink(url);
-            else window.open(url, "_blank", "noopener,noreferrer");
-          });
-        } else {
-          // 文档内锚点：交给页面顶层统一处理（与既有锚点导航一致）
-          a.addEventListener("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            a.dispatchEvent(new CustomEvent("md-anchor", { detail: url, bubbles: true }));
-          });
-        }
-        parent.appendChild(a);
+      const anchor = link ? createTableAnchor(url, host) : null;
+      if (link && anchor) {
+        anchor.textContent = link[1];
+        current().appendChild(anchor);
       } else {
         // 不支持的协议（javascript: 等）退化为纯文本
-        parent.appendChild(document.createTextNode(token));
+        current().appendChild(document.createTextNode(raw));
       }
     }
-    last = m.index + token.length;
-    m = re.exec(text);
   }
-  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
 }
 
 function appendInlineOrText(parent: Node, text: string, depth: number, host: EditorHost): void {

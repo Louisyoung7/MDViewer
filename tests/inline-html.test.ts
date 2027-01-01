@@ -48,8 +48,27 @@ describe("pairInlineHtmlTags", () => {
   });
 
   it("非白名单标签被忽略", () => {
-    const pairs = pairInlineHtmlTags(tagsOf("<span>包裹</span> <b>粗体</b>"));
+    const pairs = pairInlineHtmlTags(tagsOf("<span>包裹</span> <foo>裸标签</foo>"));
     expect(pairs.length).toBe(0);
+  });
+
+  it("扩展后的常用样式标签按语义 class 配对", () => {
+    const pairs = pairInlineHtmlTags(
+      tagsOf("<b>粗体</b> <i>斜体</i> <kbd>Ctrl</kbd> <mark>高亮</mark>"),
+    );
+    expect(pairs.map((p) => p.cls)).toEqual([
+      "cm-md-strong",
+      "cm-md-em",
+      "cm-md-html-kbd",
+      "cm-md-html-mark",
+    ]);
+  });
+
+  it("嵌套标签按栈严格配对，交叉标签保持未配对", () => {
+    const nested = pairInlineHtmlTags(tagsOf("<b><i>x</i></b>"));
+    expect(nested.map((p) => p.open.name)).toEqual(["b", "i"]);
+    const crossing = pairInlineHtmlTags(tagsOf("<b><i>x</b></i>"));
+    expect(crossing.map((p) => p.open.name)).toEqual(["b"]);
   });
 
   it("未闭合 / 多余闭标签不产生配对", () => {

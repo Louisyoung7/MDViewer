@@ -143,11 +143,30 @@ export const MARKDOWN_EMBED_CONTAINER_TAGS: ReadonlySet<string> = new Set(["deta
 
 /**
  * 行内成对样式标签 -> 语义 class（复用既有 Markdown 语义样式）。
- * 当前已接入渲染的仅为 sub / sup；更多行内标签在行内渲染扩展时按白名单加入。
+ * 渲染态隐藏标签字面量，只对内容套用对应 class；光标进入所在段落时露出源码。
  */
 export const INLINE_HTML_TAG_STYLE: Readonly<Record<string, string>> = {
+  b: "cm-md-strong",
+  strong: "cm-md-strong",
+  i: "cm-md-em",
+  em: "cm-md-em",
+  u: "cm-md-html-u",
+  ins: "cm-md-html-u",
+  s: "cm-md-strike",
+  strike: "cm-md-strike",
+  del: "cm-md-strike",
+  mark: "cm-md-html-mark",
+  kbd: "cm-md-html-kbd",
+  code: "cm-md-inline-code",
+  small: "cm-md-html-small",
   sub: "cm-md-sub",
   sup: "cm-md-sup",
+};
+
+/** 行内渲染可识别的成对标签（样式标签 + 链接标签） */
+export const INLINE_HTML_RENDER_MAP: Readonly<Record<string, string>> = {
+  ...INLINE_HTML_TAG_STYLE,
+  a: "cm-md-link",
 };
 
 /** 原子行内标签：无内部内容，渲染为单一节点（换行 / 图片 / 可选断行点） */

@@ -6,6 +6,7 @@ import {
   CONTAINER_TAGS,
   DROP_CONTENT_TAGS,
   hasDangerousUrlProtocol,
+  INLINE_HTML_RENDER_MAP,
   INLINE_HTML_TAG_STYLE,
   isAllowedHref,
   isAllowedSrc,
@@ -40,7 +41,23 @@ describe("HTML 标签分类策略", () => {
     expect(CONTAINER_TAGS).toEqual(["div", "details", "table", "ul", "ol", "blockquote"]);
     expect(MARKDOWN_EMBED_CONTAINER_TAGS.has("details")).toBe(true);
     expect(MARKDOWN_EMBED_CONTAINER_TAGS.has("div")).toBe(true);
-    expect(INLINE_HTML_TAG_STYLE).toEqual({ sub: "cm-md-sub", sup: "cm-md-sup" });
+    expect(INLINE_HTML_TAG_STYLE).toMatchObject({
+      b: "cm-md-strong",
+      strong: "cm-md-strong",
+      i: "cm-md-em",
+      u: "cm-md-html-u",
+      s: "cm-md-strike",
+      mark: "cm-md-html-mark",
+      kbd: "cm-md-html-kbd",
+      code: "cm-md-inline-code",
+      small: "cm-md-html-small",
+      sub: "cm-md-sub",
+      sup: "cm-md-sup",
+    });
+    expect(INLINE_HTML_TAG_STYLE.span).toBeUndefined();
+    // 行内渲染表在样式标签之外额外识别链接标签
+    expect(INLINE_HTML_RENDER_MAP.a).toBe("cm-md-link");
+    expect(INLINE_HTML_RENDER_MAP.sub).toBe("cm-md-sub");
   });
 });
 
