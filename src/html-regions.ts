@@ -82,6 +82,8 @@ interface HtmlBlockNodeRange {
   to: number;
   /** 独立段落成区（多行 img / 裸 video|audio），不与相邻 HTML 块合并 */
   standaloneImage?: boolean;
+  /** 块内含 `<svg>`：不与相邻块合并（纯 SVG 块归 svgField，含容器的由块级渲染接管） */
+  containsSvg?: boolean;
 }
 
 interface NonHtmlRange {
@@ -152,7 +154,11 @@ function queryHtmlRegions(state: EditorState): HtmlRegion[] {
       if (ref.name === "HTMLBlock") {
         const startLine = doc.lineAt(ref.from);
         const endLine = doc.lineAt(Math.max(ref.from, ref.to - 1));
-        blockNodes.push({ from: startLine.from, to: endLine.to });
+        blockNodes.push({
+          from: startLine.from,
+          to: endLine.to,
+          containsSvg: /<svg\b/i.test(doc.sliceString(ref.from, ref.to)),
+        });
         return false;
       }
       // 跨行独立 <img> / 独立 <video>|<audio> 被解析成 Paragraph，按块级区域接管
@@ -199,6 +205,9 @@ function queryHtmlRegions(state: EditorState): HtmlRegion[] {
       while (index < uniqueNodes.length) {
         const next = uniqueNodes[index];
         if (next.standaloneImage) break;
+        // 含 SVG 的块不参与合并：纯 SVG 块（归 svgField）不被吸进相邻区域，
+        // 含容器的块也保持独立，避免改变 svgField 与块级渲染的既有归属
+        if (next.containsSvg || first.containsSvg) break;
         if (!gapIsBlank(groupEnd, next.from)) break;
         group.push(next);
         groupEnd = Math.max(groupEnd, next.to);

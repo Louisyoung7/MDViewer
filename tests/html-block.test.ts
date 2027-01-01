@@ -303,6 +303,22 @@ describe("HTML 字段渲染", () => {
     expect(block.querySelector("svg")).toBeNull();
   });
 
+  it("空行分隔的多个纯 SVG 块不合并进 HTML 区域，仍各自归 svgField", () => {
+    const svg1 =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5"/></svg>';
+    const svg2 =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="5"/></svg>';
+    const doc = [svg1, "", svg2, "", "普通正文"].join("\n");
+    const state = createMarkdownState(doc);
+    expect(collectHtmlGroups(state)).toHaveLength(0);
+    expect(svgBlocksOf(createMarkdownState(doc, [createHtmlField(), svgField]))).toHaveLength(2);
+    // 普通 HTML 块与 SVG 块相邻（空行分隔）时互不合并
+    const mixed = ["<div><b>标题</b></div>", "", svg1].join("\n");
+    const mixedState = createMarkdownState(mixed);
+    expect(collectHtmlGroups(mixedState)).toHaveLength(1);
+    expect(svgBlocksOf(createMarkdownState(mixed, [createHtmlField(), svgField]))).toHaveLength(1);
+  });
+
   it("引用块与列表项内的 HTML 块按行收集、去引用前缀后渲染", async () => {
     const doc = [
       "> 引用文字",

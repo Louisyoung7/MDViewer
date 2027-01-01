@@ -2113,6 +2113,13 @@ const report = {};
       })),
       xss: window.__svgXss ?? null,
       contentDisplay: getComputedStyle(document.querySelector(".cm-content")).display,
+      // 0.4.0 起 <div><svg>…</svg></div> 由 HTML 块整体渲染（内嵌 SVG 占位宿主）
+      htmlSvgHosts: [...document.querySelectorAll(".cm-md-html-block .cm-md-html-svg")].map(
+        (h) => ({
+          rendered: h.dataset.svgRendered === "true",
+          hasShadowSvg: !!h.shadowRoot?.querySelector("svg"),
+        }),
+      ),
       rawSvgLines: [...document.querySelectorAll(".cm-line")].filter(
         (l) => l.textContent.includes("<svg") && !l.querySelector(".cm-md-svg-error"),
       ).length,
@@ -3910,9 +3917,9 @@ check(
 );
 check(
   "内联 SVG 初始渲染",
-  r.inlineSvg.initial.renderedCount === 3 &&
-    r.inlineSvg.initial.totalBlocks === 6 &&
-    r.inlineSvg.initial.renderInfo.length === 3 &&
+  r.inlineSvg.initial.renderedCount === 2 &&
+    r.inlineSvg.initial.totalBlocks === 5 &&
+    r.inlineSvg.initial.renderInfo.length === 2 &&
     r.inlineSvg.initial.renderInfo.every((i) => i.hasShadow && i.svgTag === "svg") &&
     r.inlineSvg.initial.renderInfo[0].gradId === "md-svg-1-g" &&
     r.inlineSvg.initial.renderInfo[0].clipId === "md-svg-1-clip" &&
@@ -3923,7 +3930,9 @@ check(
     r.inlineSvg.initial.renderInfo[0].svgAccent === "#123456" &&
     r.inlineSvg.initial.renderInfo[0].styleCount === 2 &&
     r.inlineSvg.initial.renderInfo[1].gradId === "md-svg-2-g" &&
-    r.inlineSvg.initial.renderInfo[2].styleCount === 1 &&
+    // div 包裹的 SVG 由 HTML 块渲染：占位宿主就绪且 Shadow DOM 内有图形
+    r.inlineSvg.initial.htmlSvgHosts.length === 1 &&
+    r.inlineSvg.initial.htmlSvgHosts.every((h) => h.rendered && h.hasShadowSvg) &&
     r.inlineSvg.initial.inlineInfo.exists &&
     r.inlineSvg.initial.inlineInfo.rendered &&
     r.inlineSvg.initial.inlineInfo.lineText === "行内  结束" &&
