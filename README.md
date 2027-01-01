@@ -432,11 +432,14 @@ node scripts/bench.mjs                 # 性能基准（P95）
    git push origin main --tags
    ```
 
-4. 等待 CI 通过后，在 GitHub Releases 页面基于 `v<version>` tag 手动创建 Release，按 `extension/CHANGELOG.md` 撰写发布说明，并上传 `extension/mdviewer-<version>.vsix`（或下载 CI 的 `mdviewer-vsix` artifact 中的 `.vsix`）。也可使用命令行手动创建：
+4. 等待 CI 通过后，在 GitHub Releases 页面基于 `v<version>` tag 手动创建 Release，按 `extension/CHANGELOG.md` 中**当前版本**的段落撰写发布说明，并上传 `extension/mdviewer-<version>.vsix`（或下载 CI 的 `mdviewer-vsix` artifact 中的 `.vsix`）。也可使用命令行，先用脚本提取当前版本的 `## <version>` 段落（不要直接把整份 CHANGELOG 传给 `--notes-file`，否则历史版本会一起写进发布说明）：
 
    ```bash
-   gh release create v<version> extension/mdviewer-<version>.vsix --title "v<version>" --notes-file extension/CHANGELOG.md
+   node scripts/release-notes.mjs --out .workbuddy/release-notes.md
+   gh release create v<version> extension/mdviewer-<version>.vsix --title "v<version>" --notes-file .workbuddy/release-notes.md
    ```
+
+   已发布的 Release 若需要修正说明：`node scripts/release-notes.mjs <version> --out .workbuddy/release-notes.md && gh release edit v<version> --notes-file .workbuddy/release-notes.md`。
 
    版本一致性脚本在 `GITHUB_REF_NAME` 为 `v*` 时会同时校验 tag 与版本号一致。
 

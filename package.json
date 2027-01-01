@@ -16,6 +16,7 @@
     "test:e2e": "npm run build:all && npm run verify",
     "test": "npm run lint && npm run typecheck && npm run test:unit && npm run test:e2e",
     "check:versions": "node scripts/check-versions.mjs",
+    "release:notes": "node scripts/release-notes.mjs",
     "version:set": "node scripts/set-version.mjs",
     "build:webview": "vite build --config vite.webview.config.ts",
     "build:extension": "esbuild extension/src/extension.ts --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=extension/dist/extension.js --sourcemap",
