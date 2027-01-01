@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findInlineMathInLine, mathBlocksOf, mathField } from "../src/math";
+import { findInlineMathInLine, mathBlocksOf, mathField, normalizeTex } from "../src/math";
 import { createMarkdownState } from "./helpers/editor";
 
 const blocksOf = (doc: string) => mathBlocksOf(createMarkdownState(doc, [mathField]));
@@ -68,5 +68,33 @@ describe("块级公式解析（mathField）", () => {
 
   it("跳过围栏代码块内的 $$", () => {
     expect(blocksOf("```\n$$\na = b\n$$\n```")).toEqual([]);
+  });
+
+  it("闭合 $$ 后的句号/正文不并入 TeX，\\tag 等编号指令仍然并入", () => {
+    expect(blocksOf("$$\na = b\n$$。")[0]?.tex).toBe("a = b");
+    expect(blocksOf("$$\na = b\n$$ 后续正文")[0]?.tex).toBe("a = b");
+    expect(blocksOf("$$\na = b $$。")[0]?.tex).toBe("a = b");
+    expect(blocksOf("$$\na = b\n$$ \\tag{1}\\label{eq:1}")[0]?.tex).toBe(
+      "a = b\n\\tag{1}\\label{eq:1}",
+    );
+  });
+
+  it("单行 $$...$$ 后跟句号/正文时仍识别成块级公式，并保留后缀文本", () => {
+    expect(blocksOf("$$a = b$$。")).toEqual([
+      expect.objectContaining({ tex: "a = b", suffix: "。" }),
+    ]);
+    expect(blocksOf("$$E = mc^2$$ 这是正文，不应进入公式")).toEqual([
+      expect.objectContaining({ tex: "E = mc^2", suffix: "这是正文，不应进入公式" }),
+    ]);
+    expect(blocksOf("$$ a = b $$ \\tag{1}")).toEqual([
+      expect.objectContaining({ tex: "a = b \\tag{1}" }),
+    ]);
+  });
+});
+
+describe("normalizeTex", () => {
+  it("清除复制粘贴带来的零宽字符并归一化异常空白", () => {
+    expect(normalizeTex("A\u200bB\u200cC\ufeffD\u00adE")).toBe("ABCDE");
+    expect(normalizeTex("a\u00a0b\u3000c\u2003d")).toBe("a b c d");
   });
 });

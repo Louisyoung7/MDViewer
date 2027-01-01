@@ -468,6 +468,36 @@ export const editorTheme = EditorView.theme(
       textUnderlineOffset: "3px",
       cursor: "help",
     },
+    ".cm-md-math-error::after": {
+      content: '"公式错误：" attr(data-math-error)',
+      display: "inline-block",
+      marginLeft: "6px",
+      color: "var(--fg-dim)",
+      fontSize: "0.85em",
+      textDecoration: "none",
+      whiteSpace: "normal",
+    },
+    ".cm-md-math-block.cm-md-math-error::after, .cm-md-math-block .cm-md-math-error::after": {
+      display: "block",
+      marginLeft: "0",
+      marginTop: "6px",
+    },
+    ".cm-md-math-block .cm-md-math-content": {
+      display: "inline-block",
+      maxWidth: "100%",
+    },
+    ".cm-md-math-block .cm-md-math-content.cm-md-math-loading, .cm-md-math-block .cm-md-math-content.cm-md-math-error":
+      {
+        display: "block",
+        padding: "12px 16px",
+      },
+    ".cm-md-math-suffix": {
+      color: "var(--fg)",
+      fontFamily: "var(--md-font-family, inherit)",
+      fontSize: "1em",
+      marginLeft: "6px",
+      whiteSpace: "normal",
+    },
 
     // ---- 列表标记：无序列表渲染成圆点，有序序号弱化 ----
     ".cm-content .cm-line": { position: "relative" },

@@ -19,6 +19,16 @@ interface MathInput {
   display: boolean;
 }
 
+/**
+ * 清洗从 PDF / 网页复制进来的肉眼不可见字符与异常空白，避免 KaTeX 莫名报错。
+ * 只作用于送往 KaTeX 的 TeX；源码与错误回退仍保留原始文本，方便用户对照修改。
+ */
+export function normalizeTex(tex: string): string {
+  return tex
+    .replace(/[\u200b-\u200d\ufeff\u00ad]/g, "")
+    .replace(/[\u00a0\u1680\u2002-\u200a\u202f\u205f\u3000]/g, " ");
+}
+
 /** 懒加载 KaTeX：CSS 与字体随动态 import 一起加载，不影响首屏 */
 const katexRenderer = new LazyRenderer<MathInput, KatexModule>({
   load: async () => {
@@ -49,17 +59,24 @@ export function renderMathInto(
 ): void {
   container.classList.add("cm-md-math-loading");
   container.textContent = raw;
-  void katexRenderer.render({ tex, display }, container, {
+  void katexRenderer.render({ tex: normalizeTex(tex), display }, container, {
     onSuccess: () => {
       container.classList.remove("cm-md-math-loading", "cm-md-math-error");
       container.classList.add("cm-md-math-rendered");
       container.removeAttribute("title");
+      container.removeAttribute("data-math-error");
     },
     onError: (err) => {
       container.classList.remove("cm-md-math-loading", "cm-md-math-rendered");
       container.classList.add("cm-md-math-error");
       container.textContent = raw;
-      container.title = `公式渲染失败：${err instanceof Error ? err.message : String(err)}`;
+      const msg = err instanceof Error ? err.message : String(err);
+      container.title = `公式渲染失败：${msg}`;
+      // 除 title 外把原因直接显示在公式下方（见 theme.ts 的 ::after），不用悬停才能看到
+      // KaTeX 会用组合下划线字符标出出错位置，直接显示成文本会有杂字符，清掉
+      container.dataset.mathError = msg
+        .replace(/^KaTeX parse error:\s*/, "")
+        .replace(/\p{M}/gu, "");
     },
   });
 }
@@ -70,16 +87,34 @@ export class MathWidget extends WidgetType {
     readonly tex: string,
     readonly display: boolean,
     readonly raw: string,
+    /** 闭合 `$$` 后不属于 TeX 的正文（如句号），渲染在公式右侧，不吞掉用户内容 */
+    readonly suffix = "",
   ) {
     super();
   }
   eq(other: MathWidget) {
-    return other.tex === this.tex && other.display === this.display && other.raw === this.raw;
+    return (
+      other.tex === this.tex &&
+      other.display === this.display &&
+      other.raw === this.raw &&
+      other.suffix === this.suffix
+    );
   }
   toDOM() {
     const el = document.createElement(this.display ? "div" : "span");
     el.className = this.display ? "cm-md-math cm-md-math-block" : "cm-md-math cm-md-math-inline";
-    renderMathInto(el, this.tex, this.display, this.raw);
+    if (this.suffix) {
+      const mathEl = document.createElement("span");
+      mathEl.className = "cm-md-math-content";
+      renderMathInto(mathEl, this.tex, this.display, this.raw);
+      el.appendChild(mathEl);
+      const tailEl = document.createElement("span");
+      tailEl.className = "cm-md-math-suffix";
+      tailEl.textContent = this.suffix;
+      el.appendChild(tailEl);
+    } else {
+      renderMathInto(el, this.tex, this.display, this.raw);
+    }
     return el;
   }
   /** 允许点击公式把光标放进源码（露出 $...$ / $$...$$） */
@@ -170,6 +205,8 @@ export interface MathBlock {
   to: number;
   tex: string;
   raw: string;
+  /** 闭合 `$$` 后紧跟的非 TeX 正文，保留在渲染结果中 */
+  suffix?: string;
 }
 
 /** 去掉 Markdown 引用前缀（`>` / `>>`）后再按 TeX 解析，使引用块里的块级公式可用 */
@@ -183,6 +220,11 @@ function lastDollarPair(text: string): number {
     if (text[i] === "$" && text[i + 1] === "$" && !isEscaped(text, i)) return i;
   }
   return -1;
+}
+
+/** 闭合 `$$` 之后只吸收 `\tag` / `\label` / `\nonumber` 等公式编号指令；句号、后续正文等不算 TeX */
+function trailingTexDirective(text: string): string {
+  return /^\s*\\(?:tag|label|nonumber|notag)\b/.test(text) ? text.trim() : "";
 }
 
 /** 行级扫描 `$$...$$` 块，跳过围栏 / 缩进代码块；允许少量空行，但不会吞掉后续章节 */
@@ -210,16 +252,22 @@ function parseMathBlocks(state: EditorState): MathBlock[] {
       continue;
     }
 
-    // 单行 `$$...$$`
-    if (
-      trimmed.length > 4 &&
-      trimmed.endsWith("$$") &&
-      !isEscaped(trimmed, trimmed.length - 2) &&
-      trimmed.indexOf("$$", 2) === trimmed.length - 2
-    ) {
-      const tex = trimmed.slice(2, -2).trim();
+    // 单行 `$$...$$`：闭合 `$$` 可在行尾，也可后跟 \tag 指令或句号/正文
+    const singleClose = trimmed.length > 4 ? lastDollarPair(trimmed) : -1;
+    if (singleClose >= 3) {
+      const body = trimmed.slice(2, singleClose).trim();
+      const tail = trimmed.slice(singleClose + 2).trim();
+      const directive = trailingTexDirective(tail);
+      const suffix = directive ? "" : tail;
+      const tex = [body, directive].filter(Boolean).join(" ");
       if (tex) {
-        blocks.push({ from: line.from, to: line.to, tex, raw: trimmed });
+        blocks.push({
+          from: line.from,
+          to: line.to,
+          tex,
+          raw: trimmed,
+          suffix: suffix || undefined,
+        });
         n++;
         continue;
       }
@@ -252,9 +300,11 @@ function parseMathBlocks(state: EditorState): MathBlock[] {
     const closeLine = doc.line(close);
     const closeText = stripMathQuote(closeLine.text);
     const closeAt = lastDollarPair(closeText);
-    const closeHead = (
-      closeAt >= 0 ? `${closeText.slice(0, closeAt)} ${closeText.slice(closeAt + 2)}` : closeText
-    ).trim();
+    const beforeClose = (closeAt >= 0 ? closeText.slice(0, closeAt) : closeText).trim();
+    const closeTail = closeAt >= 0 ? closeText.slice(closeAt + 2).trim() : "";
+    const directive = trailingTexDirective(closeTail);
+    const suffix = directive ? "" : closeTail;
+    const closeHead = [beforeClose, directive].filter(Boolean).join(" ");
     const parts: string[] = [];
     if (openRest.trim()) parts.push(openRest);
     for (let m = n + 1; m < close; m++) parts.push(stripMathQuote(doc.line(m).text));
@@ -266,6 +316,7 @@ function parseMathBlocks(state: EditorState): MathBlock[] {
         to: closeLine.to,
         tex,
         raw: state.sliceDoc(line.from, closeLine.to).trim(),
+        suffix: suffix || undefined,
       });
       n = close + 1;
       continue;
@@ -302,7 +353,7 @@ function buildMathDeco(blocks: MathBlock[], active: boolean[]): DecorationSet {
   const out: Range<Decoration>[] = [];
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
-    const widget = new MathWidget(b.tex, true, b.raw);
+    const widget = new MathWidget(b.tex, true, b.raw, b.suffix);
     if (active[i]) {
       // 编辑态：源码保留在上方可编辑并按源码色显示，公式继续渲染在源码下方（块末尾挂块级 widget）
       out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));

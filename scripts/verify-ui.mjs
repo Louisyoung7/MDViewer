@@ -1931,6 +1931,14 @@ report.mathEmphasis = await page.evaluate(() => {
     closeInline: "$$\na = b $$ \\tag{1}",
     textWithCircledDigit:
       "$$\n\nT_s=\\frac{1}{R_B}=\\frac{1}{2000}=0.5\\ \\text{ms}\\qquad\\text{公式①}\n\n$$",
+    closeWithPunctuation: "$$\na = b\n$$。",
+    closeWithProse: "$$\na = b\n$$ 后续正文",
+    singleLinePeriod: "$$a = b$$。",
+    singleLineProse: "$$E = mc^2$$ 这是正文，不应进入公式",
+    invisibleChars: "$$\nA\u200b = \\, B\u00a0+\u3000C\n$$",
+    userCoaxFormula:
+      "$$U=\\displaystyle\\int_a^b E_r\\,dr=\\frac{\\lambda}{2\\pi\\varepsilon_0}\\ln\\frac ba\\Rightarrow\n" +
+      "\\boxed{E_r=\\frac{U}{r\\ln(b/a)}},\\ D_r=\\frac{\\varepsilon_0 U}{r\\ln(b/a)}$$。",
     quoted: "> $$\n> a = b\n> $$",
     unclosed: "$$\na = b\n\n正文\n\n# 下一节\n",
   })) {
@@ -1946,6 +1954,7 @@ report.mathEmphasis = await page.evaluate(() => {
       blocks: document.querySelectorAll(".cm-md-math-block").length,
       katex: document.querySelectorAll(".cm-md-math-block .katex").length,
       errors: document.querySelectorAll(".cm-md-math-error").length,
+      suffix: document.querySelector(".cm-md-math-suffix")?.textContent ?? "",
     }));
   }
   report.standaloneMathVariants = { variants, errors: variantErrors };
@@ -2448,6 +2457,15 @@ for (const [name, value] of Object.entries(r.standaloneMathVariants.variants)) {
     );
   }
 }
+check(
+  "独立 Web 单行公式后缀正文保留",
+  r.standaloneMathVariants.variants.singleLinePeriod.suffix === "。" &&
+    r.standaloneMathVariants.variants.singleLineProse.suffix === "这是正文，不应进入公式",
+  JSON.stringify({
+    period: r.standaloneMathVariants.variants.singleLinePeriod.suffix,
+    prose: r.standaloneMathVariants.variants.singleLineProse.suffix,
+  }),
+);
 check(
   "独立 Web 公式边界无报错",
   r.standaloneMathVariants.errors.length === 0,
