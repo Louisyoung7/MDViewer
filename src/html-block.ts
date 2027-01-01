@@ -27,149 +27,17 @@ import {
   rememberActiveBlock,
   takeActiveHeight,
 } from "./block-motion";
-import { type EditorHost, isSafeLink, openExternalLink } from "./host";
-
-/** 允许渲染的 HTML 标签：覆盖 README 常见的排版 / 徽章 / 表格 / 折叠块 */
-const ALLOWED_TAGS = [
-  "div",
-  "p",
-  "span",
-  "br",
-  "hr",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "a",
-  "img",
-  "b",
-  "strong",
-  "i",
-  "em",
-  "u",
-  "s",
-  "strike",
-  "del",
-  "ins",
-  "sub",
-  "sup",
-  "small",
-  "mark",
-  "code",
-  "pre",
-  "kbd",
-  "blockquote",
-  "ul",
-  "ol",
-  "li",
-  "dl",
-  "dt",
-  "dd",
-  "table",
-  "thead",
-  "tbody",
-  "tfoot",
-  "tr",
-  "th",
-  "td",
-  "caption",
-  "center",
-  "figure",
-  "figcaption",
-  "details",
-  "summary",
-];
-
-/** 允许保留的属性：不包含 style / class / id / srcset / 事件属性 */
-const ALLOWED_ATTR = [
-  "align",
-  "valign",
-  "src",
-  "alt",
-  "title",
-  "width",
-  "height",
-  "href",
-  "colspan",
-  "rowspan",
-  "span",
-  "start",
-  "open",
-  "border",
-  "cellpadding",
-  "cellspacing",
-];
-
-const ALLOWED_TAG_SET = new Set(ALLOWED_TAGS);
-const ALLOWED_ATTR_SET = new Set(ALLOWED_ATTR);
-const VOID_TAGS = new Set(["br", "hr", "img"]);
-
-/** 这些标签连同其内容一起丢弃（即便不在白名单里，也不能把脚本 / 样式文本当正文显示） */
-const DROP_CONTENT_TAGS = new Set([
-  "script",
-  "style",
-  "noscript",
-  "template",
-  "textarea",
-  "title",
-  "iframe",
-  "frame",
-  "frameset",
-  "object",
-  "embed",
-  "applet",
-  "svg",
-  "math",
-  "form",
-  "input",
-  "button",
-  "select",
-  "option",
-  "optgroup",
-  "fieldset",
-  "legend",
-  "datalist",
-  "output",
-  "link",
-  "meta",
-  "base",
-  "audio",
-  "video",
-  "source",
-  "track",
-  "canvas",
-  "xmp",
-  "plaintext",
-  "listing",
-  "noembed",
-  "noframes",
-]);
-
-/** 去掉空白/控制字符后判断危险协议，防止用换行拆分 `java\nscript:` 绕过 */
-function hasDangerousUrlProtocol(value: string): boolean {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: 需要剔除控制字符检测拆分协议
-  const compact = value.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
-  return (
-    compact.startsWith("javascript:") ||
-    compact.startsWith("vbscript:") ||
-    compact.startsWith("data:text/html")
-  );
-}
-
-function isAllowedHref(raw: string): boolean {
-  const href = raw.trim();
-  if (!href) return false;
-  if (parseAnchorHref(href) !== null) return href.length > 1;
-  return isSafeLink(href) && !hasDangerousUrlProtocol(href);
-}
-
-function isAllowedSrc(raw: string): boolean {
-  const src = raw.trim();
-  if (!src) return false;
-  return !hasDangerousUrlProtocol(src);
-}
+import { type EditorHost, openExternalLink } from "./host";
+import {
+  ALLOWED_ATTR_SET,
+  ALLOWED_TAG_SET,
+  CONTAINER_TAGS,
+  DROP_CONTENT_TAGS,
+  hasDangerousUrlProtocol,
+  isAllowedHref,
+  isAllowedSrc,
+  VOID_TAGS,
+} from "./html-policy";
 
 function copyAllowedAttributes(source: Element, target: Element): void {
   for (const attr of Array.from(source.attributes)) {
@@ -235,8 +103,6 @@ function isStandaloneImage(raw: string): boolean {
 }
 
 /** 跨空行的容器标签（如 `<details>` 内含 Markdown 正文）在当前区域里不闭合时保持源码显示 */
-const CONTAINER_TAGS = ["div", "details", "table", "ul", "ol", "blockquote"];
-
 function hasBalancedContainers(source: string): boolean {
   for (const tag of CONTAINER_TAGS) {
     const opens = (source.match(new RegExp(`<${tag}\\b[^>]*>`, "gi")) ?? []).filter(
@@ -351,7 +217,7 @@ function decorateHtmlContent(root: HTMLElement, host: EditorHost): void {
     if (parseAnchorHref(href) !== null) {
       a.classList.add("cm-md-html-link");
       a.setAttribute("title", `跳转到 ${href}`);
-    } else if (isSafeLink(href)) {
+    } else if (isAllowedHref(href)) {
       a.classList.add("cm-md-html-link");
       a.setAttribute("title", "Ctrl/Cmd + 点击打开链接");
     } else {

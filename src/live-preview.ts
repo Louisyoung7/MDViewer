@@ -42,6 +42,7 @@ import {
   parseCodeBlock,
 } from "./code-block";
 import { copyTextToClipboard, type EditorHost, isSafeLink, openExternalLink } from "./host";
+import { INLINE_HTML_TAG_STYLE } from "./html-policy";
 import {
   findInlineMathInLine,
   type InlineMathMatch,
@@ -479,15 +480,10 @@ const CONTENT_STYLE: Record<string, string> = {
 };
 
 /**
- * 行内 HTML 格式化标签 -> 语义 class（复用 GFM 上下标等的既有样式）。
  * Lezer 把 `<sub>…</sub>` 解析成 Paragraph 内两个独立的 HTMLTag 节点，中间文本
  * 不属于任何节点；GFM 的 `~…~` 才走 Subscript 节点。这里补齐 HTML 标签这一路。
+ * 标签 -> 语义 class 的策略表统一在 html-policy.ts，随行内 HTML 渲染扩展复用。
  */
-const INLINE_HTML_TAG_STYLE: Record<string, string> = {
-  sub: "cm-md-sub",
-  sup: "cm-md-sup",
-};
-
 export interface InlineHtmlTag {
   name: string;
   from: number;
@@ -504,7 +500,7 @@ export interface InlineHtmlTag {
  */
 export function pairInlineHtmlTags(
   tags: InlineHtmlTag[],
-  allowed: Record<string, string> = INLINE_HTML_TAG_STYLE,
+  allowed: Readonly<Record<string, string>> = INLINE_HTML_TAG_STYLE,
 ): Array<{ open: InlineHtmlTag; close: InlineHtmlTag; cls: string }> {
   const stacks = new Map<SyntaxNode | null, Map<string, InlineHtmlTag[]>>();
   const pairs: Array<{ open: InlineHtmlTag; close: InlineHtmlTag; cls: string }> = [];

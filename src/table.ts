@@ -10,9 +10,10 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { type EditorState, StateEffect, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { parseAnchorHref } from "./anchors";
 import type { EditorHost } from "./host";
+import { isAllowedHref } from "./html-policy";
 import { findInlineMathInLine, renderMathInto } from "./math";
-import { isSafeExternalUrl } from "./protocol";
 
 export type Align = "left" | "center" | "right";
 
@@ -71,12 +72,12 @@ function appendMarkup(parent: Node, text: string, depth: number, host: EditorHos
     } else {
       const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
       const url = link?.[2] ?? "";
-      if (link && (isSafeExternalUrl(url) || url.startsWith("#"))) {
+      if (link && isAllowedHref(url)) {
         const a = document.createElement("a");
         a.className = "cm-md-table-link";
         a.textContent = link[1];
         a.href = url;
-        if (isSafeExternalUrl(url)) {
+        if (parseAnchorHref(url) === null) {
           a.rel = "noopener noreferrer";
           a.addEventListener("click", (e) => {
             e.preventDefault();

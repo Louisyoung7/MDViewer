@@ -207,4 +207,14 @@ describe("空单元格渲染", () => {
     renderTableInline(el, "x");
     expect(el.classList.contains("cm-md-table-cell-empty")).toBe(false);
   });
+
+  it("只把安全协议与文内锚点渲染为链接", () => {
+    const el = document.createElement("div");
+    renderTableInline(el, "[外链](https://example.com) [坏链](javascript:alert(1)) [锚点](#标题)");
+    const links = [...el.querySelectorAll("a")];
+    expect(links.map((a) => a.textContent)).toEqual(["外链", "锚点"]);
+    expect(links[0]?.getAttribute("href")).toBe("https://example.com");
+    expect(links[1]?.getAttribute("href")).toBe("#标题");
+    expect(el.textContent).toContain("[坏链](javascript:alert(1))");
+  });
 });
