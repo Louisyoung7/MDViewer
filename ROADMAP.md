@@ -1,10 +1,10 @@
 # MDViewer 路线图与块交互设计
 
-> 当前版本：`0.2.10` · 文档更新：2026-12-27
+> 当前版本：`0.3.0` · 文档更新：2027-01-01
 > 状态：`[x]` 已完成 · `[~]` 进行中 · `[ ]` 待做 · `[—]` 已移出范围
 > 本文档分两部分：**路线图**（第一、二、四节）与 **块操作手柄设计方案**（第三节，借鉴飞书块级交互）。
 > 每完成一项：补齐对应 `scripts/verify-*.mjs` / `tests/*.test.ts` 用例 → 跑全量验证 → 更新第六节提交记录。
-> 本版基于对 0.2.9 – 0.2.10 代码库的实测核对（构建体积、依赖引用、测试基线）重写，不再沿用上一版的估算值。
+> 本版基于对 0.2.9 – 0.3.0 代码库的实测核对（构建体积、依赖引用、测试基线）重写，不再沿用上一版的估算值。
 
 ---
 
@@ -36,14 +36,14 @@
 - 主题、排版跟随 VS Code（`editor.*` 含 `[markdown]` 覆盖，热更新）；独立 Web 跟随系统明暗
 - 双向增量同步（串行 `editQueue`）、撤销历史隔离与宿主原生撤销转发 CM 单一历史栈、多编辑器广播、外部改写 / 写盘兜底刷新
 - 配置项：`mdviewer.defaultMode`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`、`mdviewer.imageSaveDir`、`mdviewer.codeLineNumbers`、`mdviewer.darkInvertSvg`（共 7 项，与 `extension/package.json` 一致）
-- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.2.10 为当前 Latest）
+- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.3.0 为当前 Latest）
 
-### 质量与工程（0.2.10 实测基线）
+### 质量与工程（0.3.0 实测基线）
 
 - Biome lint + 两侧 `tsc --noEmit` + Vitest 单测 + Playwright E2E（`verify-ui / layout / resize / outline / svg / vscode-webview / extension`）+ `bench.mjs` 基准
 - **Lint（Biome）**：全绿（Windows / ubuntu 一致）——`.gitattributes` 已把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，与 Biome 默认的 LF 格式化对齐
-- **单测**：16 个测试文件 / 99 条用例，全绿
-- **E2E**：7 个脚本共 **301 条断言全绿**（ui 78 / layout 27 / resize 16 / outline 14 / svg 9 / vscode-webview 75 / extension 82）；路径断言已改为与分隔符无关的比较，光标持久化偶发项已修复（见 A5）
+- **单测**：16 个测试文件 / 102 条用例，全绿
+- **E2E**：7 个脚本共 **308 条断言全绿**（ui 85 / layout 27 / resize 16 / outline 14 / svg 9 / vscode-webview 75 / extension 82）；路径断言已改为与分隔符无关的比较，光标持久化偶发项已修复（见 A5）
 - `.workbuddy/` 已列入 `.gitignore`（仅本地留存），对外记录以 `extension/CHANGELOG.md` 与 git log 为准
 
 ---
@@ -284,6 +284,12 @@
 ---
 
 ## 六、版本与提交记录
+
+### 0.3.0
+
+- `68523e9` 公式块边界解析更稳健：闭合 `$$` 后仅吸收 `\tag` / `\label` / `\nonumber` / `\notag` 等编号指令，单行 `$$...$$` 后跟标点或正文时后缀保留在公式旁，清洗零宽字符与异常空白；渲染失败时在公式下方直接显示 KaTeX 报错原因
+- `db7ee1b` + `adbe44f` 块级内容（公式 / Mermaid / HTML / SVG / 图片）进入与退出编辑态增加入场过渡与高度平滑：用块级 widget 的 `margin-top` 承担高度差（不动 CodeMirror 测量的元素高度），动画结束归零并 `requestMeasure` 对齐高度图；弱动效模式跳过全部动画
+- 本文档同步至 0.3.0：E2E 基线由 301 条增至 308 条（ui 78 → 85），单测由 99 条增至 102 条
 
 ### 0.2.10
 
