@@ -1,0 +1,449 @@
+{
+  "version": 2,
+  "locale": "zh-CN",
+  "index_path": "aoci.txt",
+  "exclude_dirs": [
+    "node_modules",
+    ".next",
+    ".output",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+    ".nox",
+    "htmlcov"
+  ],
+  "exclude_root_dirs": [
+    "backup",
+    "backups",
+    "build",
+    "cache",
+    "coverage",
+    "dist",
+    "target",
+    "tmp",
+    "uploads",
+    "artifacts",
+    "vendor",
+    "logs",
+    "run"
+  ],
+  "exclude_files": [
+    "*.backup.*",
+    "*.bak",
+    ".coverage"
+  ],
+  "exclude_exts": [],
+  "sensitive_name_rules": "v2",
+  "curation_exclude": [],
+  "hook_strict": false,
+  "ledger_enabled": true,
+  "line_ending_tolerance": true,
+  "cognition_refresh_threshold": 30,
+  "overview_delivery": {
+    "chunk_tokens": 7000
+  },
+  "managed_scope": {
+    "version": "managed-scope-policy/v2",
+    "profile": "production",
+    "observe_change_policy": "review_required",
+    "approval_mode": "inherit",
+    "approval_thresholds": {
+      "entry_removal_count": 25,
+      "entry_removal_percent": 25
+    },
+    "rules": [
+      {
+        "rule_id": "starter-vendored-static-libs",
+        "action": "observe",
+        "pattern": "**/static/**/libs/**",
+        "pattern_kind": "glob",
+        "reason": "vendored static assets and generated bundles are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 100,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-static-lib",
+        "action": "observe",
+        "pattern": "**/static/**/lib/**",
+        "pattern_kind": "glob",
+        "reason": "vendored static assets and generated bundles are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 101,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-static-plugins",
+        "action": "observe",
+        "pattern": "**/static/**/plugins/**",
+        "pattern_kind": "glob",
+        "reason": "vendored static assets and generated bundles are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 102,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-min-js",
+        "action": "observe",
+        "pattern": "**/*.min.js",
+        "pattern_kind": "glob",
+        "reason": "vendored static assets and generated bundles are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 103,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-min-css",
+        "action": "observe",
+        "pattern": "**/*.min.css",
+        "pattern_kind": "glob",
+        "reason": "vendored static assets and generated bundles are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 104,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-source-map",
+        "action": "observe",
+        "pattern": "**/*.map",
+        "pattern_kind": "glob",
+        "reason": "vendored static assets and generated bundles are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 105,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-fonts",
+        "action": "observe",
+        "pattern": "**/fonts/**",
+        "pattern_kind": "glob",
+        "reason": "vendored static assets and generated bundles are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 106,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-third-party",
+        "action": "observe",
+        "pattern": "**/third_party/**",
+        "pattern_kind": "glob",
+        "reason": "third-party source trees are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 107,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-third-party-dash",
+        "action": "observe",
+        "pattern": "**/third-party/**",
+        "pattern_kind": "glob",
+        "reason": "third-party source trees are observed, not indexed; delete this rule before the first scan if the path holds your own code",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 108,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-svg",
+        "action": "observe",
+        "pattern": "**/*.svg",
+        "pattern_kind": "glob",
+        "reason": "vector images and public certificates are observed, not indexed; delete this rule before the first scan to author Entries for them",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 109,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-certificate-crt",
+        "action": "observe",
+        "pattern": "**/*.crt",
+        "pattern_kind": "glob",
+        "reason": "vector images and public certificates are observed, not indexed; delete this rule before the first scan to author Entries for them",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 110,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-certificate-cer",
+        "action": "observe",
+        "pattern": "**/*.cer",
+        "pattern_kind": "glob",
+        "reason": "vector images and public certificates are observed, not indexed; delete this rule before the first scan to author Entries for them",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 111,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-npm-lock",
+        "action": "observe",
+        "pattern": "**/package-lock.json",
+        "pattern_kind": "glob",
+        "reason": "dependency lockfiles are generated pins and are observed, not indexed; the manifest beside each one carries its semantics",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 112,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-yarn-lock",
+        "action": "observe",
+        "pattern": "**/yarn.lock",
+        "pattern_kind": "glob",
+        "reason": "dependency lockfiles are generated pins and are observed, not indexed; the manifest beside each one carries its semantics",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 113,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-pnpm-lock",
+        "action": "observe",
+        "pattern": "**/pnpm-lock.yaml",
+        "pattern_kind": "glob",
+        "reason": "dependency lockfiles are generated pins and are observed, not indexed; the manifest beside each one carries its semantics",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 114,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-cargo-lock",
+        "action": "observe",
+        "pattern": "**/Cargo.lock",
+        "pattern_kind": "glob",
+        "reason": "dependency lockfiles are generated pins and are observed, not indexed; the manifest beside each one carries its semantics",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 115,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-poetry-lock",
+        "action": "observe",
+        "pattern": "**/poetry.lock",
+        "pattern_kind": "glob",
+        "reason": "dependency lockfiles are generated pins and are observed, not indexed; the manifest beside each one carries its semantics",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 116,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-gemfile-lock",
+        "action": "observe",
+        "pattern": "**/Gemfile.lock",
+        "pattern_kind": "glob",
+        "reason": "dependency lockfiles are generated pins and are observed, not indexed; the manifest beside each one carries its semantics",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 117,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-composer-lock",
+        "action": "observe",
+        "pattern": "**/composer.lock",
+        "pattern_kind": "glob",
+        "reason": "dependency lockfiles are generated pins and are observed, not indexed; the manifest beside each one carries its semantics",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 118,
+        "enabled": true
+      },
+      {
+        "rule_id": "starter-vendored-go-sum",
+        "action": "observe",
+        "pattern": "**/go.sum",
+        "pattern_kind": "glob",
+        "reason": "dependency lockfiles are generated pins and are observed, not indexed; the manifest beside each one carries its semantics",
+        "source": "builtin",
+        "created_by": "aoci-init",
+        "order": 119,
+        "enabled": true
+      },
+      {
+        "rule_id": "scripts-as-observe",
+        "action": "observe",
+        "pattern": "scripts/**",
+        "pattern_kind": "glob",
+        "reason": "Playwright E2E 断言脚本体量大且按需查阅，改为观察角色以控制索引规模",
+        "source": "user",
+        "created_by": "human",
+        "order": 150,
+        "enabled": true
+      },
+      {
+        "rule_id": "tests-as-index",
+        "action": "index",
+        "pattern": "tests/**",
+        "pattern_kind": "glob",
+        "reason": "单元测试是 src 的行为契约映射，需要进入索引以建立文件-测试对应关系",
+        "source": "user",
+        "created_by": "human",
+        "order": 150,
+        "enabled": true
+      },
+      {
+        "rule_id": "host-claude-settings",
+        "action": "exclude",
+        "pattern": ".claude/settings.json",
+        "pattern_kind": "file",
+        "reason": "AOCI 宿主接入配置（可移植版）不承载项目语义，排除出索引以免各机器产生待补条目",
+        "source": "user",
+        "created_by": "host-model",
+        "order": 200,
+        "enabled": true
+      },
+      {
+        "rule_id": "host-codex-config",
+        "action": "exclude",
+        "pattern": ".codex/config.toml",
+        "pattern_kind": "file",
+        "reason": "AOCI 宿主接入配置（可移植版）不承载项目语义，排除出索引以免各机器产生待补条目",
+        "source": "user",
+        "created_by": "host-model",
+        "order": 200,
+        "enabled": true
+      },
+      {
+        "rule_id": "host-mcp-json",
+        "action": "exclude",
+        "pattern": ".mcp.json",
+        "pattern_kind": "file",
+        "reason": "AOCI 宿主接入配置（可移植版）不承载项目语义，排除出索引以免各机器产生待补条目",
+        "source": "user",
+        "created_by": "host-model",
+        "order": 200,
+        "enabled": true
+      },
+      {
+        "rule_id": "scripts-generated-artifacts",
+        "action": "exclude",
+        "pattern": "scripts/*.png",
+        "pattern_kind": "glob",
+        "reason": "E2E 验证脚本生成的截图是机器本地产物，排除后换机器 / 换 OS 不产生待复核的 observe 变更",
+        "source": "user",
+        "created_by": "host-model",
+        "order": 200,
+        "enabled": true
+      }
+    ]
+  },
+  "cognition_budget": {
+    "version": "cognition-budget-policy/v2",
+    "mode": "enforce",
+    "whole_index": {
+      "target_tokens": 200000,
+      "warning_tokens": 300000,
+      "max_tokens": 400000
+    },
+    "fields": {
+      "f": [
+        {
+          "min_c": 1,
+          "max_c": 4,
+          "max_runes": 80,
+          "max_bytes": 160
+        },
+        {
+          "min_c": 5,
+          "max_c": 7,
+          "max_runes": 120,
+          "max_bytes": 240
+        },
+        {
+          "min_c": 8,
+          "max_c": 9,
+          "max_runes": 160,
+          "max_bytes": 320
+        }
+      ],
+      "r": [
+        {
+          "min_c": 1,
+          "max_c": 4,
+          "max_runes": 152,
+          "max_bytes": 152,
+          "target_bytes": 75
+        },
+        {
+          "min_c": 5,
+          "max_c": 7,
+          "max_runes": 272,
+          "max_bytes": 272,
+          "target_bytes": 135
+        },
+        {
+          "min_c": 8,
+          "max_c": 8,
+          "max_runes": 360,
+          "max_bytes": 422,
+          "target_bytes": 210
+        },
+        {
+          "min_c": 9,
+          "max_c": 9,
+          "max_runes": 360,
+          "max_bytes": 542,
+          "target_bytes": 270
+        }
+      ],
+      "s": [
+        {
+          "min_c": 1,
+          "max_c": 3,
+          "max_runes": 50,
+          "max_bytes": 100,
+          "target_bytes": 60
+        },
+        {
+          "min_c": 4,
+          "max_c": 7,
+          "max_runes": 200,
+          "max_bytes": 400,
+          "target_bytes": 120
+        },
+        {
+          "min_c": 8,
+          "max_c": 9,
+          "max_runes": 600,
+          "max_bytes": 1200,
+          "target_bytes": 300
+        }
+      ]
+    }
+  },
+  "installed_agents": [
+    "cursor"
+  ],
+  "automation": {
+    "mode": "auto"
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "openai-compatible",
+    "base_url": "",
+    "model": "",
+    "api_key_env": "",
+    "timeout_seconds": 0,
+    "max_concurrency": 0,
+    "max_input_tokens": 0,
+    "token_accounting": "auto",
+    "prompt_snapshot": "redacted"
+  }
+}

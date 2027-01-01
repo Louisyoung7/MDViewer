@@ -1,0 +1,7 @@
+#AOCI-ROOT-MANIFEST: 1
+#Format-Version: cognition-volumes/v1
+#Locale: zh-CN
+#Project: MDViewer 是基于 CodeMirror 6 与 Lezer Markdown 的 Obsidian 风格 Live Preview Markdown 编辑器，以 VS Code 扩展与独立 Web 应用两种形态提供；渲染只是叠加在编辑器上的 decoration，文档真值始终是纯 Markdown。
+#Global-Invariants: 文档真值始终是纯 Markdown，所有渲染与交互最终写回标准 Markdown，不引入私有格式。渲染只是 decoration，光标进入节点时露出源码。宿主与 webview 的偏移空间在协议边界统一按 LF 换算后再校验。宿主原生撤销重做被旁路并转发给 CodeMirror 的单一历史栈。外部链接只放行 http(s) 与 mailto。HTML 与 SVG 一律按白名单重建 DOM 并清洗，禁用 innerHTML 与脚本、事件属性、未知协议。KaTeX 与 Mermaid 按需懒加载。CI 只校验与构建，发布由维护者手动完成。
+#Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
+#Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

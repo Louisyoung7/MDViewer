@@ -1,5 +1,7 @@
-# 统一按 LF 检出：Biome 默认按 LF 格式化，Windows 上以 CRLF 检出会让 npm run lint 整片报红。
-*.ts    text eol=lf
-*.mjs   text eol=lf
-*.css   text eol=lf
-*.json  text eol=lf
+# 统一按 LF 检出：AOCI 基线记录原始字节，Windows 默认的 autocrlf 改写会让整棵树
+# 在基线比对时显示为漂移。全局 text=auto + eol=lf 让 Windows / Linux / macOS 的检出结果
+# 逐字节一致；二进制文件由 Git 自动识别、不受影响。
+#
+# 背景：此前只固定 *.ts/*.mjs/*.css/*.json（为修 Windows 上 Biome 整片报红），
+# Markdown / YAML 等仍随检出平台变 CRLF。现在扩展到全部文本文件。
+* text=auto eol=lf

@@ -23,3 +23,8 @@ Thumbs.db
 
 # VS Code：调试配置按机器定制（Windows / Ubuntu 的终端与任务不同），仅本地保留
 .vscode/
+
+# AOCI 宿主配置：本体要进 Git（跨机器 / 跨 Agent 共享可移植版本），备份是机器本地产物
+.mcp.json.backup.*
+.claude/settings.json.backup.*
+.codex/config.toml.backup.*

@@ -1,0 +1,39 @@
+# aoci:codex-compact-prompt:v1
+compact_prompt = """
+You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
+
+Include:
+- Current progress and key decisions made
+- Important context, constraints, or user preferences
+- What remains to be done (clear next steps)
+- Any critical data, examples, or references needed to continue
+
+Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
+
+AOCI专用压缩规则：
+- 不得在交接摘要中保留、引用、转述或概括AOCI Whole-Index正文，也不得保留、引用、转述或概括任何Overview Header、Entry、Chunk、Challenge问题或答案、Attestation答案。
+- 对AOCI只保留最新cognition_receipt身份、安全续接所需的未完成write或Recovery状态，以及这一条指令：压缩后先立即执行SessionStart(source=compact)注入的AOCI重载指令，再恢复任务。
+"""
+
+# aoci MCP server（项目级配置）
+#
+# 可移植性约定：换机器 / 换操作系统都不需要改本文件。
+#   - command 用 PATH 上的 aoci，不写绝对路径；
+#   - 省略 --repo：aoci 从当前工作目录向上自动定位仓库根（仓库内任意子目录均可）。
+#
+# 说明：Codex 仅对"受信任项目"加载项目级 .codex/config.toml，
+#       首次在本仓运行 Codex 时请按其提示信任本项目。
+[mcp_servers.aoci]
+command = "aoci"
+args = ["mcp"]
+
+# aoci:codex-compact-hook:v1
+# Codex 压缩上下文后同步重载 AOCI 认知。
+# command target: hook codex-compact
+[[hooks.SessionStart]]
+matcher = "^compact$"
+
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "aoci hook codex-compact"
+command_windows = "aoci hook codex-compact"

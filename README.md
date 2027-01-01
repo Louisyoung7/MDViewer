@@ -18,7 +18,8 @@
     <a href="#关于">关于</a> ·
     <a href="#特性">特性</a> ·
     <a href="#安装">安装</a> ·
-    <a href="#快速开始">快速开始</a> ·
+    <a href="#aoci-认知层多平台与多-agent-接入">AOCI 认知层</a> ·
+  <a href="#快速开始">快速开始</a> ·
     <a href="#功能详解">功能详解</a> ·
     <a href="#开发与验证">开发与验证</a> ·
     <a href="#ci-与发布">CI 与发布</a> ·
@@ -199,6 +200,62 @@ npm run dev                 # http://127.0.0.1:5173
 支持打开 / 保存 / 拖拽 `.md`、`.markdown` 与文本文件；支持 File System Access API 的浏览器（Chrome / Edge）可直接复用文件句柄保存，其他浏览器回退为下载 `.md`。未保存内容会作为草稿写入 `localStorage`。
 
 ---
+
+## AOCI 认知层：多平台与多 Agent 接入
+
+本仓库用 [AOCI](https://github.com/aoci-spec/aoci-code) 维护一层机器可读的仓库认知：每个受管文件一条 Entry，记录职责、关系、对外契约与不可推断的约束。认知资产全部在仓库内、跟着 Git 走：
+
+| 资产 | 作用 |
+| --- | --- |
+| `aoci.txt` | Root 清单：项目概述、全局不变量、卷声明 |
+| `aoci.meta.txt` | Meta 卷：Tag 字典（A/B/C/E 取值表） |
+| `aoci.code.txt` | Code 卷：Entry 本体 |
+| `.aoci/config.json` | 治理配置：Locale、排除规则、Managed Scope 策略 |
+| `.aoci/baseline.json` | 受管文件的指纹基线 |
+| `AGENTS.md` | Agent 侧工作流契约（`aoci:begin` 区块） |
+
+这些资产里没有绝对路径，基线对行尾差异做了归一化，`.gitattributes` 用 `* text=auto eol=lf` 让各平台检出逐字节一致。
+
+### 换机器 / 换操作系统：不需要重建索引
+
+```bash
+git clone <repo> && cd <repo>
+aoci check      # 只读核对：结构、漂移、预算、Entry 覆盖
+```
+
+唯一需要做的是把 AOCI 二进制放进 PATH：
+
+- Windows：装到 `%LOCALAPPDATA%\aoci\bin`，把该目录加入用户 PATH
+- Linux / macOS：装到 `~/.local/bin`（或任意在 PATH 上的目录）
+
+### 接入不同的 Agent 宿主
+
+仓库内的宿主配置用**命令名**而不是绝对路径引用二进制，并省略 `--repo`（aoci 从当前工作目录向上自动定位仓库根），因此换机器、换系统都不需要改写：
+
+| 宿主 | 配置文件 | 说明 |
+| --- | --- | --- |
+| Claude Code / Qoder CLI | `.mcp.json` | 读项目级 MCP 声明 |
+| Codex | `.codex/config.toml` | 项目级配置，首次运行需信任本项目 |
+| Claude Code 写前守卫 | `.claude/settings.json` + `.aoci/hooks/claude-pretool.sh` | Edit / Write 前校验是否绕过 `aoci_update_entry` |
+
+MCode 走自己的全局配置 `~/.minimax/mcp.json`（不读项目级 `.mcp.json`），每台机器单独注册一次：
+
+```json
+{
+  "mcpServers": {
+    "aoci": {
+      "command": "aoci",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+> `aoci doctor` 会对「宿主二进制绑定」给出警告：配置里写的是命令名 `aoci` 而不是绝对路径，宿主按自己的 PATH 解析，可能解析到别的版本。这是为跨机器 / 跨系统共享刻意付出的代价——仓库里不写死任何机器路径。若某台机器装了多个版本、担心解析到别的版本，在该机器的**用户级**宿主配置里覆盖成绝对路径即可，不必改动仓库。
+
+### 维护节奏：只增量，不重建
+
+源码变化后由 `aoci_maintain` 领取待写批次、`aoci_update_entry` 写回；每条 Entry 的 F/R/A/S 都必须来自真实源码阅读。命令行侧用 `aoci verify` / `aoci check` 只读核对漂移。
 
 ## 快速开始
 
