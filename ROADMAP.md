@@ -1,6 +1,6 @@
 # MDViewer 路线图与块交互设计
 
-> 当前版本：`0.3.0` · 文档更新：2027-01-01
+> 当前版本：`0.4.0` · 文档更新：2027-01-01
 > 状态：`[x]` 已完成 · `[~]` 进行中 · `[ ]` 待做 · `[—]` 已移出范围
 > 本文档分两部分：**路线图**（第一、二、四节）与 **块操作手柄设计方案**（第三节，借鉴飞书块级交互）。
 > 每完成一项：补齐对应 `scripts/verify-*.mjs` / `tests/*.test.ts` 用例 → 跑全量验证 → 更新第六节提交记录。
@@ -13,12 +13,12 @@
 ### 编辑内核与 Live Preview
 
 - CodeMirror 6 + Lezer Markdown：Live Preview（渲染态、光标进入显源码）与源码模式一键切换，支持页面缩放、固定/自适应宽度与左/中/右对齐
-- 行内：粗体 / 斜体 / 删除线 / 行内代码 / 链接 / 高亮 / 上下标（GFM `~x~` `^x^` 与 `<sub>` `<sup>`）/ 行内公式（KaTeX 懒加载）
-- 块级：标题、引用、有序 / 无序 / 任务列表、分割线、代码块（语言徽章菜单、行号开关、围栏隐藏与独立头部）、表格、块级公式、HTML 区块
+- 行内：粗体 / 斜体 / 删除线 / 行内代码 / 链接 / 高亮 / 上下标（GFM `~x~` `^x^` 与 `<sub>` `<sup>`）/ 行内 HTML 标签（`<b>` `<mark>` `<kbd>` `<small>` 等成对标签按语义样式渲染，`<br>` / 行内 `<img>` / `<a>` / 注释隐藏）/ 行内公式（KaTeX 懒加载）
+- 块级：标题、引用、有序 / 无序 / 任务列表、分割线、代码块（语言徽章菜单、行号开关、围栏隐藏与独立头部）、表格、块级公式、HTML 区块（`<details>` / `<div>` 包裹 Markdown 正文、引用与列表内 HTML 块、块内嵌套 SVG、`video` / `audio` 媒体、安全 style 子集、编辑就地更新与点击定位）
 - 表格：常驻可编辑 widget，单元格就地编辑（按点击落光标，输入即时写回文档并统一走 CodeMirror 单一撤销栈）、Tab / Shift-Tab 换格、内联格式与公式渲染；紧跟表格且不含 `|` 的无空行普通文本行按段落渲染，不并入表格；行 / 列悬停握柄点击出专属菜单（插入 / 删除 / 列对齐）；右上角红色垃圾箱整表删除
 - 图形：内联 SVG 清洗与 Shadow DOM 隔离、引用 SVG 图片暗色反色、Mermaid 懒加载 + 缓存 + 主题跟随 + 错误回退；SVG / Mermaid / 图片共用放大预览窗口（缩放、平移、适应窗口）
 - 资源：粘贴 / 拖入图片自动落盘并插入相对路径；独立 Web 退化为 Blob
-- 导航：大纲（搜索过滤、全部折叠 / 展开、公式标题、滚动高亮跟随）、标题 slug 与锚点跳转 / 复制链接
+- 导航：大纲（搜索过滤、全部折叠 / 展开、公式标题、HTML 块内 `<h1>`–`<h6>`、滚动高亮跟随）、标题 slug 与锚点跳转 / 复制链接（显式 `id` 优先作为锚点目标）
 - 搜索：`@codemirror/search` 面板已接入并按主题着色（`src/theme.ts` 的 `.cm-search`），`highlightSelectionMatches()` 已启用
 
 ### 协议与可靠性（0.2.7 – 0.2.9 新增）
@@ -42,7 +42,7 @@
 
 - Biome lint + 两侧 `tsc --noEmit` + Vitest 单测 + Playwright E2E（`verify-ui / layout / resize / outline / svg / vscode-webview / extension`）+ `bench.mjs` 基准
 - **Lint（Biome）**：全绿（Windows / ubuntu 一致）——`.gitattributes` 已把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，与 Biome 默认的 LF 格式化对齐
-- **单测**：16 个测试文件 / 102 条用例，全绿
+- **单测**：18 个测试文件 / 149 条用例，全绿
 - **E2E**：7 个脚本共 **308 条断言全绿**（ui 85 / layout 27 / resize 16 / outline 14 / svg 9 / vscode-webview 75 / extension 82）；路径断言已改为与分隔符无关的比较，光标持久化偶发项已修复（见 A5）
 - `.workbuddy/` 已列入 `.gitignore`（仅本地留存），对外记录以 `extension/CHANGELOG.md` 与 git log 为准
 
@@ -284,6 +284,14 @@
 ---
 
 ## 六、版本与提交记录
+
+### 0.4.0
+
+- `91c2e9a` 抽出统一 HTML 渲染策略层 `html-policy.ts`：标签 / 属性白名单、URL 安全校验、安全 style 子集，行内渲染、表格单元格与块级重建共用一份策略
+- `ac6b4c2` 行内 HTML 渲染与表格单元格支持：成对标签按语义样式渲染并隐藏字面量、`<br>` / 行内 `<img>` / `<a>`、注释隐藏；单元格 HTML 与公式 / Markdown 混排
+- `c9c2664` HTML 块模型统一：任意层级区域扫描、`<details>` / `<div>` 内嵌 Markdown、块内嵌套 SVG、`updateDOM` 就地更新（`<details>` 状态保留、清洗模板缓存）、点击按 DOM→源码偏移定位
+- `94887bd` HTML 标题进大纲与锚点（显式 `id` 优先）、安全 style 子集与标题 `id` 开放、常用属性补全、`video` / `audio` 安全源渲染（CSP `media-src` 增加 `https:`）
+- 本文档同步至 0.4.0：单测由 102 条增至 149 条（E2E 基线维持 308 条，本轮未新增 verify 断言）
 
 ### 0.3.0
 
