@@ -22,6 +22,7 @@ import {
   rememberActiveBlock,
   takeActiveHeight,
 } from "./block-motion";
+import { htmlRegionsOf } from "./html-regions";
 import { createPreviewButton, svgIntrinsicSize } from "./preview-window";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -582,7 +583,11 @@ function collectSvgBlocks(state: EditorState): SvgBlockInfo[] {
     },
   });
   blocks.sort((a, b) => a.from - b.from || a.to - b.to);
-  return blocks;
+  // 已被块级 HTML 区域认领的 <svg>（如 <div><svg>…</svg></div>、<details> 内嵌 svg）
+  // 由 html-block 清洗并与外层 HTML 一起渲染，这里不再重复生成图形 decoration
+  const regions = htmlRegionsOf(state);
+  if (regions.length === 0) return blocks;
+  return blocks.filter((b) => !regions.some((r) => b.from < r.to && b.to > r.from));
 }
 
 interface SvgState {

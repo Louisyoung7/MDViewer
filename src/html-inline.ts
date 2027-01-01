@@ -202,6 +202,142 @@ export function parseHtmlImgTag(raw: string): HtmlImageAttrs | null {
   return parseHtmlImgAttrs(tag.attrs);
 }
 
+/** 这些标签的内容是原始文本，内部 `<` 不应被当成标签扫描 */
+const RAW_TEXT_TAGS = new Set([
+  "script",
+  "style",
+  "textarea",
+  "title",
+  "xmp",
+  "iframe",
+  "noembed",
+  "noframes",
+  "plaintext",
+]);
+
+export interface ScannedHtmlTag {
+  name: string;
+  closing: boolean;
+  selfClosing: boolean;
+  /** 标签在源文本中的起止位置（含 `<` 与 `>`） */
+  start: number;
+  end: number;
+  attrs: Record<string, string>;
+}
+
+/** 引号感知地寻找声明标签（`<!...>` / `<?...>`）的结束 `>` */
+function findDeclarationEnd(source: string, start: number): number {
+  let quote = "";
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * 顺序扫描一段 HTML / 混合源码里的所有标签（跳过注释、CDATA、声明与原始文本元素内容）。
+ * 返回的 offset 均相对于传入的 source，供块级区域扫描与源码定位使用。
+ */
+export function scanHtmlTags(source: string): ScannedHtmlTag[] {
+  const tags: ScannedHtmlTag[] = [];
+  const n = source.length;
+  let i = 0;
+  while (i < n) {
+    const lt = source.indexOf("<", i);
+    if (lt === -1) break;
+    i = lt;
+    if (source.startsWith("<!--", i)) {
+      const end = source.indexOf("-->", i + 4);
+      i = end === -1 ? n : end + 3;
+      continue;
+    }
+    if (source.startsWith("<![CDATA[", i)) {
+      const end = source.indexOf("]]>", i + 9);
+      i = end === -1 ? n : end + 3;
+      continue;
+    }
+    const next = source[i + 1];
+    if (next === "!" || next === "?") {
+      const end = findDeclarationEnd(source, i + 2);
+      i = end === -1 ? n : end + 1;
+      continue;
+    }
+    if (next !== "/" && !/[a-zA-Z]/.test(next ?? "")) {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    let j = i + 1;
+    let closing = false;
+    if (source[j] === "/") {
+      closing = true;
+      j++;
+    }
+    while (j < n && /\s/.test(source[j])) j++;
+    if (!/[a-zA-Z]/.test(source[j] ?? "")) {
+      i = start + 1;
+      continue;
+    }
+    const nameStart = j;
+    j++;
+    while (j < n && /[a-zA-Z0-9:-]/.test(source[j])) j++;
+    const name = source.slice(nameStart, j).toLowerCase();
+
+    // 属性区允许跨行与引号内的 `>`；遇到未加引号的 `<` 视为当前不是合法标签
+    let quote = "";
+    let end = -1;
+    while (j < n) {
+      const ch = source[j];
+      if (quote) {
+        if (ch === quote) quote = "";
+        j++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        j++;
+        continue;
+      }
+      if (ch === ">") {
+        end = j;
+        break;
+      }
+      if (ch === "<") break;
+      j++;
+    }
+    if (end === -1) {
+      i = start + 1;
+      continue;
+    }
+    let k = end - 1;
+    while (k > start && /\s/.test(source[k])) k--;
+    const raw = source.slice(start, end + 1);
+    const parsed = parseHtmlTag(raw);
+    tags.push({
+      name: parsed?.name ?? name,
+      closing: parsed?.closing ?? closing,
+      selfClosing: parsed ? parsed.selfClosing : source[k] === "/",
+      start,
+      end: end + 1,
+      attrs: parsed?.attrs ?? {},
+    });
+    i = end + 1;
+    if (!closing && !parsed?.selfClosing && RAW_TEXT_TAGS.has(name)) {
+      const lower = source.toLowerCase();
+      const closeIdx = lower.indexOf(`</${name}`, i);
+      i = closeIdx === -1 ? n : closeIdx;
+    }
+  }
+  return tags;
+}
+
 export interface InlineHtmlTag {
   name: string;
   from: number;

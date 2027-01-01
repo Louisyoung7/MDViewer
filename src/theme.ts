@@ -262,6 +262,8 @@ export const editorTheme = EditorView.theme(
       verticalAlign: "middle",
       border: "0",
     },
+    // HTML 块内嵌 SVG：Shadow DOM 宿主，由 svg.ts 清洗并隔离样式
+    ".cm-md-html-svg": { display: "inline-block", verticalAlign: "middle", maxWidth: "100%" },
     ".cm-md-html-link": { color: "var(--accent)", textDecoration: "none", cursor: "pointer" },
     ".cm-md-html-link:hover": { textDecoration: "underline" },
     ".cm-md-html-block h1, .cm-md-html-block h2, .cm-md-html-block h3, .cm-md-html-block h4, .cm-md-html-block h5, .cm-md-html-block h6":

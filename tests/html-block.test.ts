@@ -1,6 +1,13 @@
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { collectHtmlGroups, createHtmlField } from "../src/html-block";
+import {
+  buildSourceOffsetMap,
+  collectHtmlGroups,
+  createHtmlField,
+  resolveClickOffset,
+} from "../src/html-block";
+import { htmlRegionsOf } from "../src/html-regions";
+import { svgBlocksOf, svgField } from "../src/svg";
 import { createMarkdownState } from "./helpers/editor";
 
 const README_HEADER = [
@@ -32,7 +39,7 @@ describe("HTML 区块分组", () => {
     expect(groups[0].source).not.toContain("## 关于");
   });
 
-  it("跳过单行独立 img、含 svg 的块与不闭合容器", () => {
+  it("跳过单行独立 img 与纯 svg 块，保留普通 HTML 与跨 Markdown 的 details 容器", () => {
     const doc = [
       '<img src="a.png" alt="A">',
       "",
@@ -50,8 +57,43 @@ describe("HTML 区块分组", () => {
       "</details>",
     ].join("\n");
     const groups = collectHtmlGroups(createMarkdownState(doc));
-    expect(groups).toHaveLength(1);
+    expect(groups).toHaveLength(2);
     expect(groups[0].source).toBe("<div><b>标题</b></div>");
+    expect(groups[1].source.startsWith("<details>")).toBe(true);
+    expect(groups[1].source.endsWith("</details>")).toBe(true);
+    const regions = htmlRegionsOf(createMarkdownState(doc));
+    expect(regions[0].embedded).toBe(false);
+    expect(regions[1].embedded).toBe(true);
+  });
+
+  it("容器闭合判断忽略注释、属性引号与代码区间里的标签字样", () => {
+    const doc = ['<div data-x="</div>">', "  <!-- </div> -->", "  <b>x</b>", "</div>"].join("\n");
+    const groups = collectHtmlGroups(createMarkdownState(doc));
+    expect(groups).toHaveLength(1);
+    expect(groups[0].from).toBe(0);
+    expect(groups[0].to).toBe(doc.length);
+
+    const withFence = [
+      "<details>",
+      "<summary>说明</summary>",
+      "",
+      "```html",
+      "</details>",
+      "```",
+      "",
+      "正文",
+      "",
+      "</details>",
+    ].join("\n");
+    const regions = htmlRegionsOf(createMarkdownState(withFence));
+    expect(regions).toHaveLength(1);
+    expect(regions[0].embedded).toBe(true);
+    expect(regions[0].to).toBe(withFence.length);
+  });
+
+  it("未闭合的 details / 非可跨 Markdown 的未闭合容器不成为区域", () => {
+    expect(collectHtmlGroups(createMarkdownState("<details>\n\n正文"))).toHaveLength(0);
+    expect(collectHtmlGroups(createMarkdownState("<table><tr><td>x"))).toHaveLength(0);
   });
 });
 
@@ -155,5 +197,190 @@ describe("HTML 字段渲染", () => {
     const img = v.contentDOM.querySelector(".cm-md-html-block img") as HTMLImageElement | null;
     expect(img?.style.width).toBe("96px");
     expect(img?.style.height).toBe("48px");
+  });
+
+  it("跨空行 details 渲染内嵌 Markdown，summary 保留原生折叠能力", async () => {
+    const doc = [
+      "前文",
+      "",
+      "<details open>",
+      "<summary><b>标题</b></summary>",
+      "",
+      "内部 **Markdown** 正文",
+      "",
+      "- 列表项",
+      "",
+      "</details>",
+      "",
+      "后文",
+    ].join("\n");
+    const v = mount(doc);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelector(".cm-md-html-block details")).not.toBeNull();
+    });
+    const block = v.contentDOM.querySelector(".cm-md-html-block") as HTMLElement;
+    const details = block.querySelector("details") as HTMLDetailsElement;
+    expect(details.open).toBe(true);
+    expect(block.querySelector("summary b")?.textContent).toBe("标题");
+    const p = Array.from(block.querySelectorAll("p")).find((el) =>
+      el.textContent?.includes("内部"),
+    );
+    expect(p?.textContent).toBe("内部 Markdown 正文");
+    expect(p?.querySelector("strong")?.textContent).toBe("Markdown");
+    expect(block.querySelector("li")?.textContent).toBe("列表项");
+    expect(block.textContent).not.toContain("**");
+  });
+
+  it("details 内 Markdown 代码块里的标签字样不会破坏容器或变成 DOM 元素", async () => {
+    const doc = [
+      "<details open>",
+      "<summary>示例</summary>",
+      "",
+      "```html",
+      "</details>",
+      "<div>code</div>",
+      "```",
+      "",
+      "行内 `<span>` 代码",
+      "",
+      "</details>",
+    ].join("\n");
+    const v = mount(doc);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelector(".cm-md-html-block pre code")).not.toBeNull();
+    });
+    const block = v.contentDOM.querySelector(".cm-md-html-block") as HTMLElement;
+    expect(block.querySelector("details")).not.toBeNull();
+    expect(block.querySelector("pre code")?.textContent).toBe("</details>\n<div>code</div>");
+    // 代码里的 <div> 与 <span> 都只是代码文本，不产生真实元素
+    expect(block.querySelector("div")).toBeNull();
+    expect(block.querySelector("span")).toBeNull();
+    const inlineCode = Array.from(block.querySelectorAll("code")).find((el) =>
+      el.textContent?.includes("<span>"),
+    );
+    expect(inlineCode?.textContent).toBe("<span>");
+  });
+
+  it("div 包裹 Markdown 与内嵌 svg：由 HTML 块统一渲染，svgField 不重复认领", async () => {
+    const doc = [
+      '<div align="center">',
+      "",
+      "## 标题",
+      "",
+      "段落 **粗体** [链接](https://example.com)",
+      "",
+      '<svg width="40" height="40"><rect width="10" height="10"/></svg>',
+      "",
+      "</div>",
+    ].join("\n");
+    const state = createMarkdownState(doc);
+    expect(htmlRegionsOf(state)).toHaveLength(1);
+    expect(htmlRegionsOf(state)[0].embedded).toBe(true);
+    expect(svgBlocksOf(createMarkdownState(doc, [createHtmlField(), svgField]))).toHaveLength(0);
+    expect(
+      svgBlocksOf(
+        createMarkdownState('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1"/></svg>', [
+          createHtmlField(),
+          svgField,
+        ]),
+      ),
+    ).toHaveLength(1);
+
+    const v = mount(doc);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelector(".cm-md-html-block h2")?.textContent).toBe("标题");
+    });
+    const block = v.contentDOM.querySelector(".cm-md-html-block") as HTMLElement;
+    expect(block.querySelector("p strong")?.textContent).toBe("粗体");
+    expect(block.querySelector('a[href="https://example.com"]')?.textContent).toBe("链接");
+    const host = block.querySelector(".cm-md-html-svg") as HTMLElement | null;
+    expect(host?.dataset.svgRendered).toBe("true");
+    expect(host?.shadowRoot?.innerHTML ?? "").toContain("<svg");
+    // 阴影 DOM 内的 svg 不应出现在块级 light DOM
+    expect(block.querySelector("svg")).toBeNull();
+  });
+
+  it("引用块与列表项内的 HTML 块按行收集、去引用前缀后渲染", async () => {
+    const doc = [
+      "> 引用文字",
+      ">",
+      "> <div>",
+      "> <b>引用内 HTML</b>",
+      "> </div>",
+      "",
+      "- 项目",
+      "",
+      "  <div><i>列表内</i></div>",
+    ].join("\n");
+    const state = createMarkdownState(doc);
+    const regions = htmlRegionsOf(state);
+    expect(regions).toHaveLength(2);
+    expect(regions[0].source).toBe("<div>\n<b>引用内 HTML</b>\n</div>");
+
+    const v = mount(doc);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelectorAll(".cm-md-html-block")).toHaveLength(2);
+    });
+    const blocks = Array.from(v.contentDOM.querySelectorAll(".cm-md-html-block"));
+    expect(blocks[0].querySelector("b")?.textContent).toBe("引用内 HTML");
+    expect(blocks[1].querySelector("i")?.textContent).toBe("列表内");
+    expect(blocks[0].textContent).not.toContain(">");
+  });
+
+  it("编辑态原地 patch 复用 DOM，并保留用户手动折叠的 details 状态", async () => {
+    const doc = [
+      "<details open>",
+      "<summary>标题</summary>",
+      "",
+      "正文内容",
+      "",
+      "</details>",
+    ].join("\n");
+    const v = mount(doc);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelector(".cm-md-html-block details")).not.toBeNull();
+    });
+    v.dispatch({ selection: { anchor: doc.indexOf("正文") + 1 } });
+    const below = v.contentDOM.querySelector(".cm-md-html-below") as HTMLElement | null;
+    expect(below).not.toBeNull();
+    const details = below?.querySelector("details") as HTMLDetailsElement;
+    expect(details.open).toBe(true);
+    details.open = false;
+
+    const head = v.state.selection.main.head;
+    v.dispatch({ changes: { from: head, insert: "新" } });
+    const belowAfter = v.contentDOM.querySelector(".cm-md-html-below") as HTMLElement;
+    expect(belowAfter).toBe(below);
+    const detailsAfter = belowAfter.querySelector("details") as HTMLDetailsElement;
+    expect(detailsAfter).toBe(details);
+    expect(detailsAfter.open).toBe(false);
+    expect(belowAfter.textContent).toContain("正新文内容");
+  });
+
+  it("点击渲染元素按源码偏移定位光标（标签映射与 Markdown 节点文本匹配）", async () => {
+    const doc = [
+      '<div align="center">',
+      "<p><b>粗体</b></p>",
+      "<details>",
+      "<summary>摘要</summary>",
+      "",
+      "**加粗** 文本",
+      "",
+      "</details>",
+      "</div>",
+    ].join("\n");
+    const v = mount(doc);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelector(".cm-md-html-block b")).not.toBeNull();
+    });
+    const block = v.contentDOM.querySelector(".cm-md-html-block") as HTMLElement;
+    const map = buildSourceOffsetMap(block, doc);
+    const b = block.querySelector("b") as HTMLElement;
+    expect(map.get(b)).toBe(doc.indexOf("<b>"));
+    const strong = block.querySelector("strong") as HTMLElement;
+    expect(resolveClickOffset(block, strong, doc, map)).toBe(doc.indexOf("**加粗**") + 2);
+
+    b.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(v.state.selection.main.head).toBe(doc.indexOf("<b>"));
   });
 });
