@@ -28,6 +28,12 @@ import {
 import type { SyntaxNode } from "@lezer/common";
 import { headingAnchorsOf, parseAnchorHref, resolveAnchor } from "./anchors";
 import {
+  playEnterMotion,
+  playExitMotion,
+  rememberActiveBlock,
+  takeActiveHeight,
+} from "./block-motion";
+import {
   CodeBlockToolsWidget,
   codeBlockSettingsOf,
   codeContentRange,
@@ -116,13 +122,16 @@ function activeImageDecoration(
   alt: string,
   src: string,
   title: string,
+  prevSelection: EditorSelection | null = null,
 ): Range<Decoration> {
   const line = doc.lineAt(from);
   const before = line.text.slice(0, from - line.from);
   const after = line.text.slice(Math.min(to, line.to) - line.from);
   const below = before.trim() === "" && after.trim() === "";
+  // 只在刚进入编辑态、且图片独占一行（有下方块高度变化）时播放入场过渡
+  const entering = below && prevSelection !== null && !touches(prevSelection, from, to);
   return Decoration.widget({
-    widget: new ImageWidget(alt, src, title, below),
+    widget: new ImageWidget(alt, src, title, below, entering),
     side: 1,
   }).range(to);
 }
@@ -180,8 +189,14 @@ class ImageWidget extends WidgetType {
     readonly src: string,
     readonly title: string,
     readonly below = false,
+    /** 刚从渲染态进入编辑态：仅这一次播放入场过渡 */
+    readonly enter = false,
   ) {
     super();
+  }
+  private enterPlayed = false;
+  private motionKey() {
+    return `image:${this.src}\u0000${this.alt}\u0000${this.title}`;
   }
   eq(other: ImageWidget) {
     return (
@@ -191,7 +206,7 @@ class ImageWidget extends WidgetType {
       other.below === this.below
     );
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement("span");
     wrap.className = this.below ? "cm-md-image-wrap cm-md-image-below" : "cm-md-image-wrap";
     const img = document.createElement("img");
@@ -233,7 +248,28 @@ class ImageWidget extends WidgetType {
     });
     wrap.append(img, fallback);
     if (previewBtn) wrap.appendChild(previewBtn);
+    if (this.below) {
+      // 进入编辑态：图片与源码源在同一行，卡片从源码行顶部滑回原位（高度平滑展开）
+      if (this.enter && !this.enterPlayed) {
+        this.enterPlayed = true;
+        queueMicrotask(() => {
+          if (wrap.isConnected) playEnterMotion(wrap, view);
+        });
+      }
+    } else {
+      // 退出编辑态：旧编辑态卡片在本次更新的 destroy() 里记录高度，微任务里取出后平滑收起
+      const key = this.motionKey();
+      queueMicrotask(() => {
+        if (!wrap.isConnected) return;
+        const from = takeActiveHeight(key);
+        if (from == null) return;
+        playExitMotion(wrap, view, from);
+      });
+    }
     return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    if (this.below) rememberActiveBlock(this.motionKey(), dom);
   }
   /** 允许点击图片后把光标放进源码（露出 Markdown 语法） */
   ignoreEvent() {
@@ -612,7 +648,11 @@ function jumpToAnchor(view: EditorView, href: string, host: EditorHost): void {
   view.focus();
 }
 
-function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
+function buildDecorations(
+  view: EditorView,
+  host: EditorHost,
+  prevSelection: EditorSelection | null = null,
+): DecorationSet {
   const { state } = view;
   const sel = state.selection;
   const doc = state.doc;
@@ -781,7 +821,9 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
                   );
                 } else {
                   out.push(mark("cm-md-source").range(nFrom, nTo));
-                  out.push(activeImageDecoration(doc, nFrom, nTo, tag.alt, src, tag.title));
+                  out.push(
+                    activeImageDecoration(doc, nFrom, nTo, tag.alt, src, tag.title, prevSelection),
+                  );
                 }
               }
             }
@@ -806,7 +848,9 @@ function buildDecorations(view: EditorView, host: EditorHost): DecorationSet {
               }
               // 编辑态：源码保留并按源码色显示，图片继续显示在源码下方 / 后方
               out.push(mark("cm-md-source").range(nFrom, nTo));
-              out.push(activeImageDecoration(doc, nFrom, nTo, info.alt, src, info.title));
+              out.push(
+                activeImageDecoration(doc, nFrom, nTo, info.alt, src, info.title, prevSelection),
+              );
               return false;
             }
           }
@@ -1118,14 +1162,14 @@ export function createLivePreview(host: EditorHost): Extension {
           codeBlockSettingsOf(update.startState).lineNumbers !==
           codeBlockSettingsOf(update.state).lineNumbers;
         if (update.docChanged || update.viewportChanged || lineNumbersChanged) {
-          this.decorations = buildDecorations(update.view, host);
+          this.decorations = buildDecorations(update.view, host, update.startState.selection);
           this.cursorKey = emptyCursorKey(update.state);
           return;
         }
         if (update.selectionSet) {
           const key = emptyCursorKey(update.state);
           if (key !== null && key === this.cursorKey) return;
-          this.decorations = buildDecorations(update.view, host);
+          this.decorations = buildDecorations(update.view, host, update.startState.selection);
           this.cursorKey = key;
         }
       }

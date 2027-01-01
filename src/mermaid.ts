@@ -12,13 +12,7 @@
  * - 语法或渲染失败回退「代码块 + 错误提示」，点击即可进入源码修改，不影响继续编辑。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import {
-  type EditorState,
-  type Range,
-  StateEffect,
-  StateField,
-  type Text,
-} from "@codemirror/state";
+import { type EditorState, type Range, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -26,6 +20,13 @@ import {
   ViewPlugin,
   WidgetType,
 } from "@codemirror/view";
+import {
+  peekActiveHeight,
+  playEnterMotion,
+  playExitMotion,
+  rememberActiveBlock,
+  takeActiveHeight,
+} from "./block-motion";
 import { parseCodeBlock } from "./code-block";
 import { createPreviewButton, svgIntrinsicSize } from "./preview-window";
 import { nextSvgPrefix, rewriteSvgIds, sanitizeSvg } from "./svg";
@@ -430,6 +431,10 @@ class MermaidWidget extends WidgetType {
   ) {
     super();
   }
+  private enterPlayed = false;
+  private motionKey() {
+    return `mermaid:${this.code}`;
+  }
   eq(other: MermaidWidget) {
     return (
       other.code === this.code && other.theme.key === this.theme.key && other.below === this.below
@@ -440,9 +445,15 @@ class MermaidWidget extends WidgetType {
     wrap.className = this.below
       ? "cm-md-mermaid cm-md-mermaid-block cm-md-mermaid-below"
       : "cm-md-mermaid cm-md-mermaid-block";
-    if (this.below && this.enter) wrap.classList.add("cm-md-enter-below");
     wrap.dataset.mermaidState = "loading";
     wrap.dataset.mermaidTheme = this.theme.mode;
+    if (this.below && this.enter && !this.enterPlayed) {
+      // 进入编辑态：等源码块挂好后，让下方图形卡片从源码区顶部滑回原位（高度平滑展开）
+      this.enterPlayed = true;
+      queueMicrotask(() => {
+        if (wrap.isConnected) playEnterMotion(wrap, view);
+      });
+    }
 
     const viewport = document.createElement("div");
     viewport.className = "cm-md-mermaid-viewport";
@@ -506,6 +517,37 @@ class MermaidWidget extends WidgetType {
     let generation = 0;
     let renderedBucket = 0;
 
+    // 退出编辑态：等图形真正挂载后再量高，按旧编辑态总高度平滑收起
+    let exitWatch = 0;
+    let exitStarted = false;
+    const motionKey = this.motionKey();
+    const finishExitMotion = () => {
+      if (this.below || exitStarted) return;
+      if (exitWatch) {
+        window.clearTimeout(exitWatch);
+        exitWatch = 0;
+      }
+      const from = takeActiveHeight(motionKey);
+      if (from == null) return;
+      exitStarted = true;
+      playExitMotion(wrap, view, from);
+    };
+    if (!this.below) {
+      // 旧编辑态卡片在本次更新的 destroy() 里才记录高度，等微任务后再判断是否需要兜底超时
+      queueMicrotask(() => {
+        if (disposed || exitStarted || exitWatch) return;
+        if (peekActiveHeight(motionKey) == null) return;
+        // 缓存未命中 / 渲染过慢时放弃收起动画，避免在加载态上做高度过渡
+        exitWatch = window.setTimeout(() => {
+          exitWatch = 0;
+          if (!exitStarted) {
+            exitStarted = true;
+            takeActiveHeight(motionKey);
+          }
+        }, 140);
+      });
+    }
+
     const showFallback = (error: string) => {
       if (disposed) return;
       generation++;
@@ -517,6 +559,7 @@ class MermaidWidget extends WidgetType {
       fallback.hidden = false;
       msg.textContent = error;
       msg.title = error;
+      finishExitMotion();
     };
 
     const renderAt = (width: number) => {
@@ -538,6 +581,7 @@ class MermaidWidget extends WidgetType {
           viewport.hidden = false;
           status.hidden = true;
           fallback.hidden = true;
+          finishExitMotion();
           return;
         }
       }
@@ -570,6 +614,7 @@ class MermaidWidget extends WidgetType {
         viewport.hidden = false;
         status.hidden = true;
         fallback.hidden = true;
+        finishExitMotion();
       });
     };
 
@@ -608,6 +653,7 @@ class MermaidWidget extends WidgetType {
         disposed = true;
         if (raf) cancelAnimationFrame(raf);
         window.clearTimeout(resizeTimer);
+        window.clearTimeout(exitWatch);
       });
       return wrap;
     }
@@ -615,11 +661,13 @@ class MermaidWidget extends WidgetType {
     widgetCleanups.set(wrap, () => {
       disposed = true;
       window.clearTimeout(resizeTimer);
+      window.clearTimeout(exitWatch);
       ro?.disconnect();
     });
     return wrap;
   }
   destroy(dom: HTMLElement) {
+    if (this.below) rememberActiveBlock(this.motionKey(), dom);
     const cleanup = widgetCleanups.get(dom);
     if (cleanup) {
       cleanup();
@@ -701,7 +749,6 @@ function buildMermaidDeco(
   blocks: MermaidBlock[],
   active: boolean[],
   theme: MermaidTheme,
-  doc: Text,
   entering: boolean[] = [],
 ): DecorationSet {
   const out: Range<Decoration>[] = [];
@@ -710,12 +757,6 @@ function buildMermaidDeco(
     if (active[i]) {
       // 编辑态：源码保留在上方（代码块界面）并按源码色显示，图形继续渲染在源码下方（块末尾挂块级 widget）
       out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));
-      if (entering[i]) {
-        // 仅在刚进入编辑态时挂入场类；后续输入重建 decor 不再加，避免新行/代码块重新淡入
-        for (let n = b.firstLine; n <= b.lastLine; n++) {
-          out.push(Decoration.line({ class: "cm-md-enter-source" }).range(doc.line(n).from));
-        }
-      }
       out.push(
         Decoration.widget({
           block: true,
@@ -741,7 +782,7 @@ function scanMermaid(state: EditorState, theme: MermaidTheme): MermaidState {
   return {
     blocks,
     active,
-    deco: buildMermaidDeco(blocks, active, theme, state.doc),
+    deco: buildMermaidDeco(blocks, active, theme),
     theme,
   };
 }
@@ -790,13 +831,7 @@ export const mermaidField = StateField.define<MermaidState>({
       }
       return {
         blocks,
-        deco: buildMermaidDeco(
-          blocks,
-          active,
-          theme,
-          tr.state.doc,
-          computeEntering(active, value.active),
-        ),
+        deco: buildMermaidDeco(blocks, active, theme, computeEntering(active, value.active)),
         active,
         theme,
       };
@@ -806,7 +841,7 @@ export const mermaidField = StateField.define<MermaidState>({
       const active = value.blocks.map((b) => isMermaidBlockActive(b, tr.state));
       return {
         blocks: value.blocks,
-        deco: buildMermaidDeco(value.blocks, active, theme, tr.state.doc),
+        deco: buildMermaidDeco(value.blocks, active, theme),
         active,
         theme,
       };
@@ -816,13 +851,7 @@ export const mermaidField = StateField.define<MermaidState>({
     if (sameActive(active, value.active)) return value;
     return {
       blocks: value.blocks,
-      deco: buildMermaidDeco(
-        value.blocks,
-        active,
-        theme,
-        tr.state.doc,
-        computeEntering(active, value.active),
-      ),
+      deco: buildMermaidDeco(value.blocks, active, theme, computeEntering(active, value.active)),
       active,
       theme,
     };

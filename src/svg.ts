@@ -16,6 +16,12 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { type EditorState, type Range, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
+import {
+  playEnterMotion,
+  playExitMotion,
+  rememberActiveBlock,
+  takeActiveHeight,
+} from "./block-motion";
 import { createPreviewButton, svgIntrinsicSize } from "./preview-window";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -329,13 +335,21 @@ export class SvgWidget extends WidgetType {
   constructor(
     readonly source: string,
     readonly kind: "block" | "inline" = "block",
+    /** 编辑态：挂在源码块末尾、渲染在源码下方（仅块级图形） */
+    readonly below = false,
+    /** 刚从渲染态进入编辑态：仅这一次播放入场过渡，后续输入重建不重播 */
+    readonly enter = false,
   ) {
     super();
   }
-  eq(other: SvgWidget) {
-    return other.source === this.source && other.kind === this.kind;
+  private enterPlayed = false;
+  private motionKey() {
+    return `svg:block:${this.source}`;
   }
-  toDOM() {
+  eq(other: SvgWidget) {
+    return other.source === this.source && other.kind === this.kind && other.below === this.below;
+  }
+  toDOM(view: EditorView) {
     const wrap = document.createElement(this.kind === "block" ? "div" : "span");
     wrap.className =
       this.kind === "block" ? "cm-md-svg cm-md-svg-block" : "cm-md-svg cm-md-svg-inline";
@@ -344,7 +358,7 @@ export class SvgWidget extends WidgetType {
     // 块级图形外层再包一层：wrap 是 Shadow DOM 宿主，其 light DOM 子节点不会被渲染，
     // 所以「放大」按钮挂在宿主外层（右上角悬浮）。失败/危险内容回退时不显示按钮。
     const outer = document.createElement("div");
-    outer.className = "cm-md-svg-outer";
+    outer.className = this.below ? "cm-md-svg-outer cm-md-svg-below" : "cm-md-svg-outer";
     outer.appendChild(wrap);
     if (wrap.dataset.svgRendered === "true") {
       outer.appendChild(
@@ -362,7 +376,28 @@ export class SvgWidget extends WidgetType {
         }),
       );
     }
+    if (this.below) {
+      // 进入编辑态：等源码行挂好后，让下方图形卡片从源码区顶部滑回原位（高度平滑展开）
+      if (this.enter && !this.enterPlayed) {
+        this.enterPlayed = true;
+        queueMicrotask(() => {
+          if (outer.isConnected) playEnterMotion(outer, view);
+        });
+      }
+    } else {
+      // 退出编辑态：旧编辑态卡片在本次更新的 destroy() 里记录高度，微任务里取出后平滑收起
+      const key = this.motionKey();
+      queueMicrotask(() => {
+        if (!outer.isConnected) return;
+        const from = takeActiveHeight(key);
+        if (from == null) return;
+        playExitMotion(outer, view, from);
+      });
+    }
     return outer;
+  }
+  destroy(dom: HTMLElement) {
+    if (this.kind === "block" && this.below) rememberActiveBlock(this.motionKey(), dom);
   }
   /** 允许点击图形后把光标放进该块，露出可编辑源码（图形继续保留在源码下方） */
   ignoreEvent() {
@@ -567,7 +602,15 @@ function computeSvgActive(blocks: SvgBlockInfo[], state: EditorState): boolean[]
   return blocks.map((b) => isSvgActive(b, state));
 }
 
-function buildSvgDeco(blocks: SvgBlockInfo[], active: boolean[]): DecorationSet {
+function computeSvgEntering(active: boolean[], previous: boolean[]): boolean[] {
+  return active.map((a, i) => a && !previous[i]);
+}
+
+function buildSvgDeco(
+  blocks: SvgBlockInfo[],
+  active: boolean[],
+  entering: boolean[] = [],
+): DecorationSet {
   const out: Range<Decoration>[] = [];
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
@@ -578,7 +621,7 @@ function buildSvgDeco(blocks: SvgBlockInfo[], active: boolean[]): DecorationSet 
       if (b.kind === "block") {
         out.push(
           Decoration.widget({
-            widget: new SvgWidget(b.source, "block"),
+            widget: new SvgWidget(b.source, "block", true, entering[i] === true),
             block: true,
             side: 1,
           }).range(b.to),
@@ -615,8 +658,9 @@ function rebuildSvg(
   blocks: SvgBlockInfo[],
   state: EditorState,
   active = computeSvgActive(blocks, state),
+  entering: boolean[] = [],
 ): SvgState {
-  return { blocks, deco: buildSvgDeco(blocks, active), active };
+  return { blocks, deco: buildSvgDeco(blocks, active, entering), active };
 }
 
 function sameSvgActive(a: boolean[], b: boolean[]): boolean {
@@ -658,12 +702,16 @@ export const svgField = StateField.define<SvgState>({
       if (sameSvgActive(active, value.active)) {
         return { blocks, deco: value.deco.map(tr.changes), active };
       }
-      return rebuildSvg(blocks, tr.state, active);
+      return rebuildSvg(blocks, tr.state, active, computeSvgEntering(active, value.active));
     }
 
     const active = computeSvgActive(value.blocks, tr.state);
     if (sameSvgActive(active, value.active)) return value;
-    return { blocks: value.blocks, deco: buildSvgDeco(value.blocks, active), active };
+    return {
+      blocks: value.blocks,
+      deco: buildSvgDeco(value.blocks, active, computeSvgEntering(active, value.active)),
+      active,
+    };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });

@@ -21,6 +21,12 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { type EditorState, type Range, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { parseAnchorHref, resolveAnchor } from "./anchors";
+import {
+  playEnterMotion,
+  playExitMotion,
+  rememberActiveBlock,
+  takeActiveHeight,
+} from "./block-motion";
 import { type EditorHost, isSafeLink, openExternalLink } from "./host";
 
 /** 允许渲染的 HTML 标签：覆盖 README 常见的排版 / 徽章 / 表格 / 折叠块 */
@@ -457,8 +463,14 @@ export function createHtmlField(options: CreateHtmlFieldOptions = {}) {
     constructor(
       readonly source: string,
       readonly below = false,
+      /** 刚从渲染态进入编辑态：仅这一次播放入场过渡，后续输入重建不重播 */
+      readonly enter = false,
     ) {
       super();
+    }
+    private enterPlayed = false;
+    private motionKey() {
+      return `html:${this.source}`;
     }
     eq(other: HtmlBlockWidget) {
       return other.source === this.source && other.below === this.below;
@@ -468,7 +480,28 @@ export function createHtmlField(options: CreateHtmlFieldOptions = {}) {
       wrap.className = this.below ? "cm-md-html-block cm-md-html-below" : "cm-md-html-block";
       attachWidgetEvents(wrap, view, this);
       renderInto(wrap, this.source);
+      if (this.below) {
+        // 进入编辑态：等源码行挂好后，让下方卡片从源码区顶部滑回原位（高度平滑展开）
+        if (this.enter && !this.enterPlayed) {
+          this.enterPlayed = true;
+          queueMicrotask(() => {
+            if (wrap.isConnected) playEnterMotion(wrap, view);
+          });
+        }
+      } else {
+        // 退出编辑态：旧编辑态卡片在本次更新的 destroy() 里记录高度，微任务里取出后平滑收起
+        const key = this.motionKey();
+        queueMicrotask(() => {
+          if (!wrap.isConnected) return;
+          const from = takeActiveHeight(key);
+          if (from == null) return;
+          playExitMotion(wrap, view, from);
+        });
+      }
       return wrap;
+    }
+    destroy(dom: HTMLElement) {
+      if (this.below) rememberActiveBlock(this.motionKey(), dom);
     }
     /** 允许点击渲染区域把光标放进源码（非编辑态点击后进入编辑态） */
     ignoreEvent() {
@@ -490,7 +523,15 @@ export function createHtmlField(options: CreateHtmlFieldOptions = {}) {
     return true;
   }
 
-  function buildDeco(blocks: HtmlBlockInfo[], active: boolean[]): DecorationSet {
+  function computeEntering(active: boolean[], previous: boolean[]): boolean[] {
+    return active.map((a, i) => a && !previous[i]);
+  }
+
+  function buildDeco(
+    blocks: HtmlBlockInfo[],
+    active: boolean[],
+    entering: boolean[] = [],
+  ): DecorationSet {
     const out: Range<Decoration>[] = [];
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
@@ -499,7 +540,7 @@ export function createHtmlField(options: CreateHtmlFieldOptions = {}) {
         out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));
         out.push(
           Decoration.widget({
-            widget: new HtmlBlockWidget(b.source, true),
+            widget: new HtmlBlockWidget(b.source, true, entering[i] === true),
             block: true,
             side: 1,
           }).range(b.to),
@@ -520,8 +561,9 @@ export function createHtmlField(options: CreateHtmlFieldOptions = {}) {
     blocks: HtmlBlockInfo[],
     state: EditorState,
     active = computeActive(blocks, state),
+    entering: boolean[] = [],
   ): HtmlState {
-    return { blocks, deco: buildDeco(blocks, active), active };
+    return { blocks, deco: buildDeco(blocks, active, entering), active };
   }
 
   function scan(state: EditorState): HtmlState {
@@ -556,12 +598,16 @@ export function createHtmlField(options: CreateHtmlFieldOptions = {}) {
         if (sameActive(active, value.active)) {
           return { blocks, deco: value.deco.map(tr.changes), active };
         }
-        return rebuild(blocks, tr.state, active);
+        return rebuild(blocks, tr.state, active, computeEntering(active, value.active));
       }
 
       const active = computeActive(value.blocks, tr.state);
       if (sameActive(active, value.active)) return value;
-      return { blocks: value.blocks, deco: buildDeco(value.blocks, active), active };
+      return {
+        blocks: value.blocks,
+        deco: buildDeco(value.blocks, active, computeEntering(active, value.active)),
+        active,
+      };
     },
     provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
   });

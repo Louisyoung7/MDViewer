@@ -8,8 +8,14 @@
  * - 语法保守：货币 `$5`、空格贴边、转义 `\$`、行内代码 / 代码块 / URL 内的 `$` 都不误判。
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range, StateField, type Text } from "@codemirror/state";
+import { type EditorState, type Range, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
+import {
+  playEnterMotion,
+  playExitMotion,
+  rememberActiveBlock,
+  takeActiveHeight,
+} from "./block-motion";
 import { LazyRenderer } from "./lazy-render";
 
 type KatexModule = typeof import("katex");
@@ -116,13 +122,11 @@ export class MathWidget extends WidgetType {
       other.below === this.below
     );
   }
-  toDOM() {
+  private enterPlayed = false;
+  toDOM(view: EditorView) {
     const el = document.createElement(this.display ? "div" : "span");
     el.className = this.display ? "cm-md-math cm-md-math-block" : "cm-md-math cm-md-math-inline";
-    if (this.below) {
-      el.classList.add("cm-md-math-below");
-      if (this.enter) el.classList.add("cm-md-enter-below");
-    }
+    if (this.below) el.classList.add("cm-md-math-below");
     if (this.suffix) {
       const mathEl = document.createElement("span");
       mathEl.className = "cm-md-math-content";
@@ -135,7 +139,41 @@ export class MathWidget extends WidgetType {
     } else {
       renderMathInto(el, this.tex, this.display, this.raw);
     }
+    if (this.below) {
+      // 进入编辑态：等源码行挂好后，让下方卡片从源码区顶部滑回原位（高度平滑展开）
+      if (this.enter && !this.enterPlayed) {
+        this.enterPlayed = true;
+        queueMicrotask(() => {
+          if (el.isConnected) playEnterMotion(el, view);
+        });
+      }
+    } else {
+      this.scheduleExitMotion(el, view);
+    }
     return el;
+  }
+  /** 退出编辑态：从刚销毁的编辑态块总高度平滑收起（仅切换瞬间有记录才播放） */
+  private scheduleExitMotion(el: HTMLElement, view: EditorView) {
+    if (!this.display) return;
+    const key = this.motionKey();
+    // 旧编辑态卡片在本次更新的 destroy() 里才记录高度，因此放到微任务里再取
+    queueMicrotask(() => {
+      if (!el.isConnected) return;
+      const from = takeActiveHeight(key);
+      if (from == null) return;
+      // 未命中 KaTeX 缓存时还在显示源码占位，高度之后还会变，不做收起动画
+      const loading =
+        el.classList.contains("cm-md-math-loading") ||
+        el.querySelector(".cm-md-math-loading") !== null;
+      if (loading) return;
+      playExitMotion(el, view, from);
+    });
+  }
+  private motionKey() {
+    return `math:${this.display ? "B" : "I"}:${this.tex}`;
+  }
+  destroy(dom: HTMLElement) {
+    if (this.below) rememberActiveBlock(this.motionKey(), dom);
   }
   /** 允许点击公式把光标放进源码（露出 $...$ / $$...$$） */
   ignoreEvent() {
@@ -376,7 +414,6 @@ function computeEntering(active: boolean[], previous: boolean[]): boolean[] {
 function buildMathDeco(
   blocks: MathBlock[],
   active: boolean[],
-  doc: Text,
   entering: boolean[] = [],
 ): DecorationSet {
   const out: Range<Decoration>[] = [];
@@ -385,14 +422,6 @@ function buildMathDeco(
     if (active[i]) {
       // 编辑态：源码保留在上方可编辑并按源码色显示，公式继续渲染在源码下方（块末尾挂块级 widget）
       out.push(Decoration.mark({ class: "cm-md-source" }).range(b.from, b.to));
-      if (entering[i]) {
-        // 仅在刚进入编辑态时挂入场类；后续输入重建 decor 不再加，避免每条新行重新淡入
-        const first = doc.lineAt(b.from).number;
-        const last = doc.lineAt(Math.max(b.from, b.to - 1)).number;
-        for (let n = first; n <= last; n++) {
-          out.push(Decoration.line({ class: "cm-md-enter-source" }).range(doc.line(n).from));
-        }
-      }
       out.push(
         Decoration.widget({
           block: true,
@@ -418,7 +447,7 @@ function rebuildMath(
   active = computeActive(blocks, state),
   entering: boolean[] = [],
 ): MathState {
-  return { blocks, deco: buildMathDeco(blocks, active, state.doc, entering), active };
+  return { blocks, deco: buildMathDeco(blocks, active, entering), active };
 }
 
 function sameActive(a: boolean[], b: boolean[]): boolean {
@@ -462,12 +491,7 @@ export const mathField = StateField.define<MathState>({
     if (sameActive(active, value.active)) return value;
     return {
       blocks: value.blocks,
-      deco: buildMathDeco(
-        value.blocks,
-        active,
-        tr.state.doc,
-        computeEntering(active, value.active),
-      ),
+      deco: buildMathDeco(value.blocks, active, computeEntering(active, value.active)),
       active,
     };
   },

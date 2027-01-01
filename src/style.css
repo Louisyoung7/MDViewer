@@ -1208,33 +1208,3 @@ html[data-svg-invert="on"] {
   border-top: 1px solid var(--border-soft);
   margin: 4px 2px;
 }
-
-/* ================= 进入编辑态的入场过渡 ================= */
-/* 只动 opacity / transform，不改高度：块级 widget 高度参与 CodeMirror 测量，
- * 对 height / margin 做过渡会导致高度图与真实 DOM 不一致（滚动跳动、点击错位）。 */
-@media (prefers-reduced-motion: no-preference) {
-  @keyframes cm-md-source-enter {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  @keyframes cm-md-below-enter {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-  .cm-line.cm-md-enter-source {
-    animation: cm-md-source-enter 140ms ease-out;
-  }
-  .cm-md-enter-below {
-    animation: cm-md-below-enter 160ms cubic-bezier(0.2, 0, 0, 1);
-  }
-}
