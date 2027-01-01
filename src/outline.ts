@@ -1,5 +1,6 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { htmlHeadingsOf } from "./html-heading";
 import { findInlineMathInLine, isMathBlockHeading, mathBlocksOf, renderMathInto } from "./math";
 
 export interface Heading {
@@ -53,7 +54,11 @@ export function extractHeadings(state: EditorState): Heading[] {
       });
     },
   });
-  return out;
+  // HTML 块内的 <h1>–<h6> 同样进大纲（点击跳到标题标签所在行）
+  for (const h of htmlHeadingsOf(state)) {
+    out.push({ level: h.level, text: h.text || "(无标题)", from: h.from, line: h.line });
+  }
+  return out.sort((a, b) => a.from - b.from || a.level - b.level);
 }
 
 /** 把扁平的标题列表按级别组装成树（h1 为根，h2 挂在 h1 下，依此类推） */

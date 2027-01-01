@@ -44,6 +44,31 @@ describe("extractHeadings", () => {
       "2. 信息熵与有记忆信源",
     ]);
   });
+
+  it("HTML 块内的 h1–h6 与 Markdown 标题按文档顺序合并进大纲", () => {
+    const doc = [
+      "# 一级",
+      "",
+      "<div>",
+      "  <h2>HTML 二级</h2>",
+      "  <p>内容</p>",
+      "  <h3><b>加粗</b>三级</h3>",
+      "</div>",
+      "",
+      "## Markdown 二级",
+    ].join("\n");
+    const state = createMarkdownState(doc);
+    const headings = extractHeadings(state);
+    expect(headings.map((h) => [h.level, h.text])).toEqual([
+      [1, "一级"],
+      [2, "HTML 二级"],
+      [3, "加粗三级"],
+      [2, "Markdown 二级"],
+    ]);
+    // HTML 标题的跳转位置指向开标签起点
+    const htmlHeading = headings[1];
+    expect(state.doc.lineAt(htmlHeading.from).text).toContain("<h2>");
+  });
 });
 
 describe("Outline", () => {

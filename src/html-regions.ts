@@ -61,10 +61,26 @@ function isPureSvgRegion(source: string): boolean {
   return end === trimmed.length;
 }
 
+/**
+ * 独立媒体段落：`<video src=...></video>` / `<audio ...></audio>` 整段只由一对完整的
+ * 开闭标签构成。这类写法不符合 CommonMark type 6/7 的 HTML 块条件，Lezer 会解析成
+ * `Paragraph > HTMLTag`，这里按独立区域认领（与多行独立 img 同路），交给块级渲染。
+ */
+function isStandaloneMediaParagraph(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^<(?:video|audio)\b/i.test(trimmed) || !trimmed.endsWith(">")) return false;
+  const tags = scanHtmlTags(trimmed);
+  const first = tags[0];
+  const last = tags[tags.length - 1];
+  if (!first || !last || first.closing || !last.closing) return false;
+  if (first.name !== "video" && first.name !== "audio") return false;
+  return last.name === first.name && last.end === trimmed.length;
+}
+
 interface HtmlBlockNodeRange {
   from: number;
   to: number;
-  /** 多行独立 `<img>`（Paragraph > HTMLTag）单独成区，不与相邻 HTML 块合并 */
+  /** 独立段落成区（多行 img / 裸 video|audio），不与相邻 HTML 块合并 */
   standaloneImage?: boolean;
 }
 
@@ -139,10 +155,11 @@ function queryHtmlRegions(state: EditorState): HtmlRegion[] {
         blockNodes.push({ from: startLine.from, to: endLine.to });
         return false;
       }
-      // 跨行独立 <img> 被解析成 Paragraph，插件不能跨行 replace，这里按块级区域接管
+      // 跨行独立 <img> / 独立 <video>|<audio> 被解析成 Paragraph，按块级区域接管
       if (ref.name === "Paragraph") {
         const raw = doc.sliceString(ref.from, ref.to);
-        if (raw.includes("\n") && parseHtmlImgTag(raw) !== null) {
+        const isMedia = !raw.includes("\n") && isStandaloneMediaParagraph(raw);
+        if ((raw.includes("\n") && parseHtmlImgTag(raw) !== null) || isMedia) {
           const startLine = doc.lineAt(ref.from);
           const endLine = doc.lineAt(Math.max(ref.from, ref.to - 1));
           blockNodes.push({ from: startLine.from, to: endLine.to, standaloneImage: true });

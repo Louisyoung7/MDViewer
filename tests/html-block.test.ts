@@ -1,5 +1,6 @@
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveAnchor } from "../src/anchors";
 import {
   buildSourceOffsetMap,
   collectHtmlGroups,
@@ -154,7 +155,7 @@ describe("HTML 字段渲染", () => {
 
   it("过滤脚本、事件属性、危险协议与样式类名", async () => {
     const doc = [
-      '<div align="center" class="cm-line" id="x" style="color:red">',
+      '<div align="center" class="cm-line" id="x" style="color:red; position:fixed">',
       '<p onclick="window.__xss = 1"><b>安全</b><script>window.__xss = 2</script></p>',
       '<img src="x.png" onerror="window.__xss = 3" />',
       '<a href="javascript:window.__xss = 4">坏链接</a>',
@@ -172,7 +173,9 @@ describe("HTML 字段渲染", () => {
     expect(block?.querySelector("[onclick], [onerror]")).toBeNull();
     expect(block?.querySelector("a[href]")).toBeNull();
     expect(block?.querySelector("div")?.getAttribute("class")).not.toBe("cm-line");
-    expect(block?.querySelector("div")?.hasAttribute("style")).toBe(false);
+    // style 走安全子集：color 保留，position 丢弃；class / id（非标题）不复制
+    expect(block?.querySelector("div")?.getAttribute("style")).toBe("color: red");
+    expect(block?.querySelector("div")?.hasAttribute("id")).toBe(false);
     expect(block?.textContent).toContain("安全");
     expect(block?.textContent).not.toContain("window.__xss");
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
@@ -382,5 +385,80 @@ describe("HTML 字段渲染", () => {
 
     b.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     expect(v.state.selection.main.head).toBe(doc.indexOf("<b>"));
+  });
+
+  it("标题 id 作为锚点目标保留，其余元素的 id 不复制", async () => {
+    const doc = [
+      "<div>",
+      '  <h2 id="quick-start">快速开始</h2>',
+      '  <p id="para-id">正文</p>',
+      '  <h3 id="1bad id">坏 id</h3>',
+      "</div>",
+    ].join("\n");
+    const v = mount(doc);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelector(".cm-md-html-block h2")).not.toBeNull();
+    });
+    const block = v.contentDOM.querySelector(".cm-md-html-block");
+    expect(block?.querySelector("h2")?.getAttribute("id")).toBe("quick-start");
+    expect(block?.querySelector("p")?.hasAttribute("id")).toBe(false);
+    expect(block?.querySelector("h3")?.hasAttribute("id")).toBe(false);
+    // 锚点链接可以直接解析到该标题
+    const heading = resolveAnchor(v.state, "#quick-start");
+    expect(heading?.text).toBe("快速开始");
+  });
+
+  it("target=_blank 自动补 rel，ol 的 type 只保留合法值", async () => {
+    const doc = [
+      "<div>",
+      '  <a href="https://example.com" target="_blank" rel="opener">外链</a>',
+      '  <ol type="A" start="3" reversed><li>项</li></ol>',
+      '  <ol type="bad"><li>项</li></ol>',
+      "</div>",
+    ].join("\n");
+    const v = mount(doc);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelector(".cm-md-html-block a")).not.toBeNull();
+    });
+    const block = v.contentDOM.querySelector(".cm-md-html-block");
+    const a = block?.querySelector("a");
+    expect(a?.getAttribute("target")).toBe("_blank");
+    expect(a?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(block?.querySelector('ol[type="A"]')?.getAttribute("start")).toBe("3");
+    expect(block?.querySelector('ol[type="A"]')?.hasAttribute("reversed")).toBe(true);
+    expect(block?.querySelector('ol[type="bad"]')).toBeNull();
+  });
+
+  it("video / audio 用安全源渲染，危险源移除", async () => {
+    const doc = [
+      '<video src="demo.mp4" poster="cover.png" controls width="320"></video>',
+      "",
+      "<audio controls></audio>",
+      "",
+      '<video src="javascript:alert(1)"></video>',
+      "",
+      "<video><source src='clip.mp4'></video>",
+    ].join("\n");
+    const v = mount(doc, (src) => `resolved:${src}`);
+    await vi.waitFor(() => {
+      expect(v.contentDOM.querySelector(".cm-md-html-block video.cm-md-html-media")).not.toBeNull();
+    });
+    // 每个独立媒体段落自成一块；危险协议块整体退化为源码回退
+    const videos = [...v.contentDOM.querySelectorAll(".cm-md-html-block video")];
+    expect(videos).toHaveLength(2);
+    const video = v.contentDOM.querySelector('video[src="resolved:demo.mp4"]');
+    expect(video?.getAttribute("poster")).toBe("resolved:cover.png");
+    expect(video?.hasAttribute("controls")).toBe(true);
+    expect(video?.classList.contains("cm-md-html-media")).toBe(true);
+    // 无 src 的 audio 保留控件属性但不带 src
+    const audio = v.contentDOM.querySelector(".cm-md-html-block audio");
+    expect(audio?.hasAttribute("src")).toBe(false);
+    expect(audio?.hasAttribute("controls")).toBe(true);
+    // 危险协议：媒体移除后整块回退为源码显示
+    const fallback = v.contentDOM.querySelector(".cm-md-html-fallback");
+    expect(fallback).not.toBeNull();
+    expect(fallback?.querySelector("video")).toBeNull();
+    // source 的 src 提升到媒体元素并走宿主路径解析
+    expect(v.contentDOM.querySelector('video[src="resolved:clip.mp4"]')).not.toBeNull();
   });
 });

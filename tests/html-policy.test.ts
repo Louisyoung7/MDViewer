@@ -21,7 +21,11 @@ describe("HTML 标签分类策略", () => {
     for (const tag of ["div", "details", "table", "img", "a", "sub", "sup", "kbd"]) {
       expect(ALLOWED_TAG_SET.has(tag)).toBe(true);
     }
-    for (const tag of ["script", "style", "form", "iframe", "svg", "math", "video", "audio"]) {
+    // media（video / audio / source）已放开为安全源渲染
+    for (const tag of ["video", "audio", "source", "time"]) {
+      expect(ALLOWED_TAG_SET.has(tag)).toBe(true);
+    }
+    for (const tag of ["script", "style", "form", "iframe", "svg", "math", "canvas", "template"]) {
       expect(DROP_CONTENT_TAGS.has(tag)).toBe(true);
     }
     expect(VOID_TAGS).toEqual(new Set(["br", "hr", "img"]));
@@ -32,6 +36,7 @@ describe("HTML 标签分类策略", () => {
     for (const attr of ["align", "src", "href", "width", "height", "title", "open"]) {
       expect(ALLOWED_ATTR_SET.has(attr)).toBe(true);
     }
+    // style / id / target / type / cite / poster 不在通用白名单，走专用清洗逻辑
     for (const attr of ["style", "class", "id", "srcset", "onclick", "onerror"]) {
       expect(ALLOWED_ATTR_SET.has(attr)).toBe(false);
     }

@@ -8,7 +8,12 @@
  */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { htmlHeadingsOf } from "./html-heading";
+import { parseAnchorHref } from "./html-policy";
 import { isMathBlockHeading, mathBlocksOf } from "./math";
+
+// 锚点解析入口统一从本模块导出（实现已迁入 html-policy，供行内/表格/块级共用）
+export { parseAnchorHref };
 
 export interface HeadingAnchor {
   level: number;
@@ -70,9 +75,9 @@ function scanHeadingAnchors(state: EditorState): { list: HeadingAnchor[]; comple
   const doc = state.doc;
   const full = ensureSyntaxTree(state, doc.length, 200);
   const tree = full ?? syntaxTree(state);
-  const used = new Set<string>();
-  const list: HeadingAnchor[] = [];
   const mathBlocks = mathBlocksOf(state);
+  const raw: Array<{ level: number; text: string; from: number; line: number; id: string | null }> =
+    [];
 
   tree.iterate({
     enter(ref) {
@@ -80,23 +85,42 @@ function scanHeadingAnchors(state: EditorState): { list: HeadingAnchor[]; comple
       if (!m) return;
       // 公式块里的 "=" 行被当成 setext 下划线，产生的假标题不进锚点索引
       if (isMathBlockHeading(state, mathBlocks, ref.from, ref.to)) return;
-      const raw = state.sliceDoc(ref.from, ref.to);
-      const text = headingTextOf(raw, m[1].startsWith("ATX"));
-      const base = slugifyHeading(text);
-      let slug = base;
-      let n = 1;
-      while (used.has(slug)) slug = `${base}-${n++}`;
-      used.add(slug);
+      const rawText = state.sliceDoc(ref.from, ref.to);
+      const text = headingTextOf(rawText, m[1].startsWith("ATX"));
       const line = doc.lineAt(ref.from);
-      list.push({
+      raw.push({
         level: Number(m[2]),
         text: text || "(无标题)",
-        slug,
         from: line.from,
         line: line.number,
+        id: null,
       });
     },
   });
+
+  // HTML 块内的 <h1>–<h6> 与 Markdown 标题合并为一份索引（按文档顺序统一去重）
+  for (const h of htmlHeadingsOf(state)) {
+    raw.push({ level: h.level, text: h.text, from: h.from, line: h.line, id: h.id });
+  }
+  raw.sort((a, b) => a.from - b.from || a.level - b.level);
+
+  const used = new Set<string>();
+  const list: HeadingAnchor[] = [];
+  for (const h of raw) {
+    // 显式 id 优先于按文本生成的 slug（GitHub 行为一致）
+    const base = h.id ?? slugifyHeading(h.text);
+    let slug = base;
+    let n = 1;
+    while (used.has(slug.toLowerCase())) slug = `${base}-${n++}`;
+    used.add(slug.toLowerCase());
+    list.push({
+      level: h.level,
+      text: h.text || "(无标题)",
+      slug,
+      from: h.from,
+      line: h.line,
+    });
+  }
 
   return { list, complete: full !== null };
 }
@@ -111,19 +135,6 @@ export function headingAnchorsOf(state: EditorState): HeadingAnchor[] {
   const { list, complete } = scanHeadingAnchors(state);
   if (complete) anchorCache.set(doc, list);
   return list;
-}
-
-/** 链接目标是否为文内锚点；是则返回解码后的锚点文本（不含 #），否则 null */
-export function parseAnchorHref(href: string): string | null {
-  const s = href.trim();
-  if (!s.startsWith("#")) return null;
-  let frag = s.slice(1);
-  try {
-    frag = decodeURIComponent(frag);
-  } catch {
-    // 非法百分号编码：保留原文匹配
-  }
-  return frag.trim();
 }
 
 /** 按 `#slug`（或直接写中文标题）解析到标题；找不到返回 null */

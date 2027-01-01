@@ -33,18 +33,54 @@ import {
   isAllowedHref,
   isAllowedSrc,
   MARKDOWN_EMBED_CONTAINER_TAGS,
+  safeHtmlId,
+  sanitizeInlineStyle,
   VOID_TAGS,
 } from "./html-policy";
 import { cleanHtmlSource, type HtmlRegion, htmlRegionsOf } from "./html-regions";
 import { renderSvgInto } from "./svg";
 
 function copyAllowedAttributes(source: Element, target: Element): void {
+  const targetTag = target.localName.toLowerCase();
   for (const attr of Array.from(source.attributes)) {
     const name = attr.name.toLowerCase();
+    const value = attr.value;
+    // 安全 style 子集：只保留布局 / 排版类声明，值内不允许 url() 等外部资源引用
+    if (name === "style") {
+      const sanitized = sanitizeInlineStyle(value);
+      if (sanitized) target.setAttribute("style", sanitized);
+      continue;
+    }
+    // id 只作为标题锚点目标保留（供 #id 链接跳转），其余元素不复制
+    if (name === "id") {
+      if (/^h[1-6]$/.test(targetTag)) {
+        const id = safeHtmlId(value);
+        if (id) target.setAttribute("id", id);
+      }
+      continue;
+    }
+    // target 只允许 _blank，并统一自动补 rel，防止 tab-nabbing
+    if (name === "target") {
+      if (value.trim() === "_blank") target.setAttribute("target", "_blank");
+      continue;
+    }
+    if (name === "rel") continue;
+    // cite / poster 是 URL 属性，按 src 的协议白名单校验
+    if (name === "cite" || name === "poster") {
+      if (isAllowedSrc(value)) target.setAttribute(name, value);
+      continue;
+    }
+    // ol 的序号类型（1 / a / A / i / I）
+    if (name === "type") {
+      if (targetTag === "ol" && /^[1aAiI]$/.test(value.trim())) {
+        target.setAttribute("type", value.trim());
+      }
+      continue;
+    }
     if (!ALLOWED_ATTR_SET.has(name)) continue;
-    if (name === "href" && !isAllowedHref(attr.value)) continue;
-    if (name === "src" && !isAllowedSrc(attr.value)) continue;
-    target.setAttribute(name, attr.value);
+    if (name === "href" && !isAllowedHref(value)) continue;
+    if (name === "src" && !isAllowedSrc(value)) continue;
+    target.setAttribute(name, value);
   }
 }
 
@@ -123,6 +159,14 @@ function appendSanitizedChildren(
       continue;
     }
     if (DROP_CONTENT_TAGS.has(tag)) continue;
+    // 带 src 的媒体（video / audio）src 非法时整体丢弃，避免残留无法播放的空元素
+    if (
+      (tag === "video" || tag === "audio") &&
+      el.hasAttribute("src") &&
+      !isAllowedSrc(el.getAttribute("src") ?? "")
+    ) {
+      continue;
+    }
     // 未在白名单里的普通包装标签（section / article 等）保留安全子节点
     if (!ALLOWED_TAG_SET.has(tag)) {
       appendSanitizedChildren(el, target, options, markdownActive, depth);
@@ -247,6 +291,32 @@ function decorateHtmlContent(root: HTMLElement, host: EditorHost): void {
       img.classList.add("cm-md-image-svg");
     }
   }
+  for (const media of Array.from(root.querySelectorAll("video, audio"))) {
+    const src = (media.getAttribute("src") ?? "").trim();
+    if (!src) {
+      // <video><source src="..."></video>：把第一个合法 source 的 src 提升到媒体元素上
+      const sourceEl = media.querySelector("source");
+      const sourceSrc = (sourceEl?.getAttribute("src") ?? "").trim();
+      if (sourceSrc && isAllowedSrc(sourceSrc)) media.setAttribute("src", sourceSrc);
+    }
+    const raw = (media.getAttribute("src") ?? "").trim();
+    // 危险协议无论是否经宿主解析都移除；无 src 的媒体保留元素（仅无法播放）
+    if (raw && hasDangerousUrlProtocol(raw)) {
+      media.remove();
+      continue;
+    }
+    const resolved = raw && host.resolveImageSrc ? host.resolveImageSrc(raw) : raw;
+    if (resolved && hasDangerousUrlProtocol(resolved)) {
+      media.remove();
+      continue;
+    }
+    if (resolved) media.setAttribute("src", resolved);
+    media.setAttribute("preload", media.getAttribute("preload") || "metadata");
+    media.classList.add("cm-md-html-media");
+    // poster 在 copyAllowedAttributes 已按 URL 白名单过滤，这里补宿主路径解析
+    const poster = (media.getAttribute("poster") ?? "").trim();
+    if (poster && host.resolveImageSrc) media.setAttribute("poster", host.resolveImageSrc(poster));
+  }
   for (const a of Array.from(root.querySelectorAll("a"))) {
     const href = (a.getAttribute("href") ?? "").trim();
     if (!href) {
@@ -254,6 +324,7 @@ function decorateHtmlContent(root: HTMLElement, host: EditorHost): void {
       a.classList.add("cm-md-html-link");
       continue;
     }
+    if (a.getAttribute("target") === "_blank") a.setAttribute("rel", "noopener noreferrer");
     if (parseAnchorHref(href) !== null) {
       a.classList.add("cm-md-html-link");
       a.setAttribute("title", `跳转到 ${href}`);

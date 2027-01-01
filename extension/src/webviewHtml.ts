@@ -26,7 +26,8 @@ export function renderWebviewHtml(
     `img-src ${webview.cspSource} https: data: blob:`,
     `style-src ${webview.cspSource} 'unsafe-inline'`,
     `font-src ${webview.cspSource}`,
-    `media-src ${webview.cspSource}`,
+    // 放开 https：支持 HTML 块内的远程 video / audio（无脚本执行风险）
+    `media-src ${webview.cspSource} https:`,
     // cspSource 用于加载 Vite 的动态 chunk（language-data 按语言懒加载高亮器）
     `script-src ${webview.cspSource} 'nonce-${nonce}'`,
   ].join("; ");

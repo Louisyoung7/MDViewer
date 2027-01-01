@@ -5,7 +5,6 @@
  * 属性白名单与 URL 安全校验，避免各模块各自维护一套标签表导致行为漂移。
  * 这里只放纯策略（常量与纯函数），不触碰 DOM / EditorState。
  */
-import { parseAnchorHref } from "./anchors";
 import { isSafeLink } from "./host";
 
 /** 允许渲染的 HTML 标签：覆盖 README 常见的排版 / 徽章 / 表格 / 折叠块 */
@@ -59,9 +58,14 @@ export const ALLOWED_TAGS: readonly string[] = [
   "figcaption",
   "details",
   "summary",
+  "time",
+  "video",
+  "audio",
+  "source",
+  "picture",
 ];
 
-/** 允许保留的属性：不包含 style / class / id / srcset / 事件属性 */
+/** 允许保留的属性：style / id / target / type / cite / poster 走专用清洗逻辑（见 copyAllowedAttributes） */
 export const ALLOWED_ATTR: readonly string[] = [
   "align",
   "valign",
@@ -79,6 +83,13 @@ export const ALLOWED_ATTR: readonly string[] = [
   "border",
   "cellpadding",
   "cellspacing",
+  "reversed",
+  "scope",
+  "datetime",
+  "controls",
+  "loop",
+  "muted",
+  "preload",
 ];
 
 export const ALLOWED_TAG_SET: ReadonlySet<string> = new Set(ALLOWED_TAGS);
@@ -116,10 +127,6 @@ export const DROP_CONTENT_TAGS: ReadonlySet<string> = new Set([
   "link",
   "meta",
   "base",
-  "audio",
-  "video",
-  "source",
-  "track",
   "canvas",
   "xmp",
   "plaintext",
@@ -261,6 +268,28 @@ export function isAllowedSrc(raw: string): boolean {
   const src = raw.trim();
   if (!src) return false;
   return !hasDangerousUrlProtocol(src);
+}
+
+/** 链接目标是否为文内锚点；是则返回解码后的锚点文本（不含 #），否则 null */
+export function parseAnchorHref(href: string): string | null {
+  const s = href.trim();
+  if (!s.startsWith("#")) return null;
+  let frag = s.slice(1);
+  try {
+    frag = decodeURIComponent(frag);
+  } catch {
+    // 非法百分号编码：保留原文匹配
+  }
+  return frag.trim();
+}
+
+const SAFE_ID_RE = /^[A-Za-z][A-Za-z0-9_.:-]*$/;
+
+/** 校验显式 id（仅作标题锚点目标使用）；非法返回 null */
+export function safeHtmlId(raw: string): string | null {
+  const id = raw.trim();
+  if (!id || id.length > 64) return null;
+  return SAFE_ID_RE.test(id) ? id : null;
 }
 
 /**

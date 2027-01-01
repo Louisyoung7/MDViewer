@@ -50,6 +50,7 @@ describe("renderWebviewHtml", () => {
     expect(html).toContain(`script-src vscode-webview://abc 'nonce-${nonces[0]}'`);
     expect(html).toContain("default-src 'none'");
     expect(html).toContain("img-src vscode-webview://abc https: data: blob:");
+    expect(html).toContain("media-src vscode-webview://abc https:");
   });
 
   it("不重复给已有 nonce 的 script 注入", () => {
