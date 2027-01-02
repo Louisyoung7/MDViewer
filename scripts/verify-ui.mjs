@@ -439,11 +439,13 @@ await page.evaluate(() => {
       colHandleRevealsOnHover: Number(colHandleOpacity) > 0.9,
       colMenuSpecific:
         colMenu.kind === "col" &&
-        colMenu.items.join(",") === "在左边插入一列,在右边插入一列,删除列,居左,居中,居右" &&
+        colMenu.items.join(",") ===
+          "在左边插入一列,在右边插入一列,左移一列,右移一列,删除列,居左,居中,居右" &&
         colMenu.active === "居中",
       noOuterPipesPreserved: noOuterPreserved,
       rowHandleRevealsOnHover: Number(rowHandleOpacity) > 0.9,
-      rowMenuSpecific: rowMenuItems.join(",") === "在上方插入一行,在下方插入一行,删除行",
+      rowMenuSpecific:
+        rowMenuItems.join(",") === "在上方插入一行,在下方插入一行,上移一行,下移一行,删除行",
       rowHandleInsertPreservesContent: rowHandleOk,
       editThenColHandle: editThenHandleOk,
       cancelRestoresHandles: handlesAfterCancel.row === 1 && handlesAfterCancel.col === 2,
@@ -2109,6 +2111,8 @@ check(
 deepEq("列菜单项", r.tableHandles.colMenu.items, [
   "在左边插入一列",
   "在右边插入一列",
+  "左移一列",
+  "右移一列",
   "删除列",
   "居左",
   "居中",
@@ -2120,7 +2124,13 @@ eq(
   r.tableHandles.afterColHandle,
   "# 表格握柄\n\n| 名称 | 值 |    | 备注 |\n| --- | :---: | --- | --- |\n| A | a |    | x |\n| B | b |    | y |\n\n尾部正文",
 );
-deepEq("行菜单项", r.tableHandles.rowMenuItems, ["在上方插入一行", "在下方插入一行", "删除行"]);
+deepEq("行菜单项", r.tableHandles.rowMenuItems, [
+  "在上方插入一行",
+  "在下方插入一行",
+  "上移一行",
+  "下移一行",
+  "删除行",
+]);
 eq(
   "行柄插入 Markdown",
   r.tableHandles.afterRowHandle,

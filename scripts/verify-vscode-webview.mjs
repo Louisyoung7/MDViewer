@@ -3280,7 +3280,8 @@ const report = {};
       undoRestored: afterUndo.header.split("|").length === 5,
       handleColInsert:
         handleMenu.kind === "col" &&
-        handleMenu.items.join(",") === "在左边插入一列,在右边插入一列,删除列,居左,居中,居右" &&
+        handleMenu.items.join(",") ===
+          "在左边插入一列,在右边插入一列,左移一列,右移一列,删除列,居左,居中,居右" &&
         afterHandleCol.header.split("|").length === 6 &&
         afterHandleCol.doc.includes("**粗体**") &&
         afterHandleCol.doc.includes("| 第三行 |") &&
@@ -4154,7 +4155,7 @@ check(
     r.webviewTable.afterUndo.docUnchangedFromRemote === false &&
     r.webviewTable.handleMenu.kind === "col" &&
     r.webviewTable.handleMenu.items.join(",") ===
-      "在左边插入一列,在右边插入一列,删除列,居左,居中,居右" &&
+      "在左边插入一列,在右边插入一列,左移一列,右移一列,删除列,居左,居中,居右" &&
     r.webviewTable.afterHandleCol.header === "|    | 名称 | 值 | 备注 |" &&
     r.webviewTable.afterHandleCol.edits === 4 &&
     allTrue(r.webviewTable.checks) &&
