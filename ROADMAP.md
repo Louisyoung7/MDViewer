@@ -1,6 +1,6 @@
 # MDViewer 路线图与块交互设计
 
-> 当前版本：`0.5.0` · 文档更新：2027-01-02
+> 当前版本：`0.6.0` · 文档更新：2027-01-02
 > 状态：`[x]` 已完成 · `[~]` 进行中 · `[ ]` 待做 · `[—]` 已移出范围
 > 本文档分两部分：**路线图**（第一、二、四节）与 **块操作手柄设计方案**（第三节，借鉴飞书块级交互）。
 > 每完成一项：补齐对应 `scripts/verify-*.mjs` / `tests/*.test.ts` 用例 → 跑全量验证 → 更新第六节提交记录。
@@ -13,7 +13,7 @@
 ### 编辑内核与 Live Preview
 
 - CodeMirror 6 + Lezer Markdown：Live Preview（渲染态、光标进入显源码）与源码模式一键切换，支持页面缩放、固定/自适应宽度与左/中/右对齐
-- 行内：粗体 / 斜体 / 删除线 / 行内代码 / 链接 / 高亮 / 上下标（GFM `~x~` `^x^` 与 `<sub>` `<sup>`）/ 行内 HTML 标签（`<b>` `<mark>` `<kbd>` `<small>` 等成对标签按语义样式渲染，`<br>` / 行内 `<img>` / `<a>` / 注释隐藏）/ 行内公式（KaTeX 懒加载）
+- 行内：粗体 / 斜体 / 删除线 / 行内代码 / 链接 / 自动链接（尖括号 `<https://...>`、`<邮箱>` 与 GFM 裸 URL、`www.`、裸邮箱，正文 / 表格单元格 / HTML 容器共用一套行内渲染层）/ 高亮 / 上下标（GFM `~x~` `^x^` 与 `<sub>` `<sup>`）/ 行内 HTML 标签（`<b>` `<mark>` `<kbd>` `<small>` 等成对标签按语义样式渲染，`<br>` / 行内 `<img>` / `<a>` / 注释隐藏）/ 行内公式（KaTeX 懒加载）
 - 块级：标题、引用、有序 / 无序 / 任务列表、分割线、代码块（语言徽章菜单、行号开关、围栏隐藏与独立头部）、表格、块级公式、HTML 区块（`<details>` / `<div>` 包裹 Markdown 正文、引用与列表内 HTML 块、块内嵌套 SVG、`video` / `audio` 媒体、安全 style 子集、编辑就地更新与点击定位）
 - 表格：常驻可编辑 widget，单元格就地编辑（按点击落光标，输入即时写回文档并统一走 CodeMirror 单一撤销栈）、Tab / Shift-Tab 换格、内联格式与公式渲染；紧跟表格且不含 `|` 的无空行普通文本行按段落渲染，不并入表格；行 / 列悬停握柄点击出专属菜单（插入 / 删除 / 列对齐、行列移动兜底项），按住拖动可排序整行 / 整列（4px 阈值分流、间隙指示线、Esc 取消、边缘自动滚屏）；右上角红色垃圾箱整表删除
 - 图形：内联 SVG 清洗与 Shadow DOM 隔离、引用 SVG 图片暗色反色、Mermaid 懒加载 + 缓存 + 主题跟随 + 错误回退；SVG / Mermaid / 图片共用放大预览窗口（缩放、平移、适应窗口）
@@ -36,7 +36,7 @@
 - 主题、排版跟随 VS Code（`editor.*` 含 `[markdown]` 覆盖，热更新）；独立 Web 跟随系统明暗
 - 双向增量同步（串行 `editQueue`）、撤销历史隔离与宿主原生撤销转发 CM 单一历史栈、多编辑器广播、外部改写 / 写盘兜底刷新
 - 配置项：`mdviewer.defaultMode`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`、`mdviewer.imageSaveDir`、`mdviewer.codeLineNumbers`、`mdviewer.darkInvertSvg`（共 7 项，与 `extension/package.json` 一致）
-- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.5.0 为当前 Latest）
+- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.6.0 为当前 Latest）
 
 ### 质量与工程（0.3.0 实测基线）
 
@@ -293,6 +293,12 @@
 ---
 
 ## 六、版本与提交记录
+
+### 0.6.0（行内渲染统一，2027-01-02）
+
+- `4986ce5` 统一行内 Markdown 渲染层并修复尖括号自动链接不可见：新增 `markdown-config.ts` / `autolink.ts` / `inline-render.ts`，删除 `table.ts` 的正则 tokenizer 与 `html-markdown.ts` 的手写行内扫描器；`html-inline.ts` 排除自动链接误判，`live-preview.ts` 修正 `URL` 节点装饰与 `findLinkAt`；新增 `tests/autolink.test.ts`（8 条）
+- `bab6aa8` 同步 AOCI 认知条目（新增 4 条、更新 8 条）与基线
+- 文档对齐 0.6.0：单测基线由 172 条增至 180 条（21 个测试文件），E2E 基线维持 308 条，本轮未新增 verify 断言
 
 ### 0.5.0（表格专项，2027-01-02）
 

@@ -1,5 +1,21 @@
 # 更新日志
 
+## 0.6.0
+
+### 修复
+
+- **尖括号自动链接不渲染**：`<https://example.com>`、`<user@example.com>` 此前在 Live Preview 中整段消失（`URL` 节点被当成链接目标隐藏，尖括号又被同时隐藏），在 HTML 容器与 `<details>` 内嵌 Markdown 中还会被 DOM 解析器误当标签。现统一渲染为可点击链接，光标进入时露出含尖括号的源码。
+- **HTML 解析误判自动链接**：行内 HTML 标签解析与扫描不再把 `<https://...>`、`<user@example.com>` 当作 HTML 标签；`<details>` 等容器内的尖括号自动链接先转实体再交行内渲染还原，不被解析器提前吞掉。
+
+### 改进
+
+- **行内 Markdown 渲染统一为一套实现**：新增共享语法配置（`markdown-config.ts`）、自动链接识别（`autolink.ts`）与行内渲染层（`inline-render.ts`）；表格单元格此前的正则 tokenizer 与 HTML 容器内嵌 Markdown 此前的手写扫描器全部删除，改走同一套 Lezer 行内解析与 DOM 渲染，三条渲染路径对同一段行内 Markdown 的行为保持一致。
+- **自动链接规则统一**：新增 GFM 裸链接（裸 URL、`www.` 域名、裸邮箱）的统一识别与 href 归一化（邮箱补 `mailto:`、`www.` 补 `http://`），Live Preview、表格单元格与 HTML 容器内嵌 Markdown 共用同一套规则；链接点击、文内锚点与协议白名单校验保持原有行为。
+
+### 工程
+
+- **新增自动链接回归测试**：`tests/autolink.test.ts`（8 条），覆盖自动链接解析与归一化、HTML 标签解析不误判、Live Preview / 表格单元格 / HTML 容器三条渲染路径以及光标进入显示源码；单测基线 21 个测试文件 / 180 条用例，E2E 基线维持 308 条。
+
 ## 0.5.0
 
 ### 新增
