@@ -1,6 +1,14 @@
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
-import { deleteTable, renderTableInline, runTableAction, tableAt, tablesOf } from "../src/table";
+import { tableField } from "../src/live-preview";
+import {
+  deleteTable,
+  editTableCell,
+  renderTableInline,
+  runTableAction,
+  tableAt,
+  tablesOf,
+} from "../src/table";
 import { createMarkdownState } from "./helpers/editor";
 
 const TABLE = ["| A | B |", "| :-- | --: |", "| 1\\|x | 2 |", "| 3 | 4 |"].join("\n");
@@ -216,5 +224,71 @@ describe("空单元格渲染", () => {
     expect(links[0]?.getAttribute("href")).toBe("https://example.com");
     expect(links[1]?.getAttribute("href")).toBe("#标题");
     expect(el.textContent).toContain("[坏链](javascript:alert(1))");
+  });
+});
+
+describe("多表格 Tab 换格", () => {
+  let view: EditorView | null = null;
+
+  afterEach(() => {
+    view?.destroy();
+    view = null;
+    document.body.replaceChildren();
+  });
+
+  it("在第二张表里按 Tab 应停留在第二张表内换格", () => {
+    const doc = `${TABLE}\n\n${TABLE}`;
+    const parent = document.createElement("div");
+    // 编辑提交会按 td.isConnected 决定是否清理旧编辑框，必须挂进文档
+    document.body.appendChild(parent);
+    view = new EditorView({ state: createMarkdownState(doc, [tableField]), parent });
+    const secondEl = view.dom.querySelectorAll<HTMLElement>(".cm-md-table")[1];
+    expect(secondEl).toBeDefined();
+    const secondFrom = doc.indexOf(TABLE, 1);
+    // 用第二张表内部的坐标定位（表格头起始边界上 resolveInner 会偏向上一节点）
+    const model = tableAt(view.state, secondFrom + 2);
+    expect(model?.from).toBe(secondFrom);
+
+    const td = secondEl!.querySelector<HTMLElement>('td[data-row="1"][data-col="0"]')!;
+    editTableCell(view, td, secondEl!, model!.from, 1, 0);
+    // jsdom 里 contenteditable 的 focus() 不保证移动 activeElement，直接在编辑框元素上派发 Tab
+    const editor = secondEl!.querySelector<HTMLElement>(".cm-md-table-cell-editor")!;
+    expect(editor).toBeDefined();
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+
+    // 换格后的唯一编辑框必须落在第二张表里（回归：querySelector 只拿第一张表的错位问题）
+    const editors = view.dom.querySelectorAll(".cm-md-table-cell-editor");
+    expect(editors).toHaveLength(1);
+    expect(editors[0]!.closest(".cm-md-table")).toBe(secondEl);
+    expect(editors[0]!.closest("td")?.dataset.col).toBe("1");
+  });
+});
+
+describe("格子编辑框的鼠标交互", () => {
+  let view: EditorView | null = null;
+
+  afterEach(() => {
+    view?.destroy();
+    view = null;
+    document.body.replaceChildren();
+  });
+
+  it("编辑框内的 mousedown 不被 preventDefault（保证原生光标定位与拖选）", () => {
+    const parent = document.createElement("div");
+    // 事件冒泡路径与提交清理都依赖真实文档树，必须挂进 document.body
+    document.body.appendChild(parent);
+    view = new EditorView({ state: createMarkdownState(TABLE, [tableField]), parent });
+    const tableEl = view.dom.querySelector<HTMLElement>(".cm-md-table")!;
+    const td = tableEl.querySelector<HTMLElement>('td[data-row="1"][data-col="0"]')!;
+    editTableCell(view, td, tableEl, TABLE.indexOf("|"), 1, 0);
+    const editor = tableEl.querySelector<HTMLElement>(".cm-md-table-cell-editor")!;
+    expect(editor).toBeDefined();
+
+    // 回归：tableClickHandler 对编辑框目标返回 true 会让 CM preventDefault，
+    // 导致光标无法用鼠标移动（只剩方向键）。修复后编辑框在内部 stopPropagation，
+    // 事件不会冒泡到 CM 的处理器，浏览器保留默认的光标定位行为。
+    const event = new MouseEvent("mousedown", { button: 0, bubbles: true });
+    editor.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
   });
 });

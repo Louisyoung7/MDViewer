@@ -914,11 +914,18 @@ export function editTableCell(
     if (composing || (e as InputEvent).isComposing) return;
     pushInput();
   };
+  const onMouseDown = (e: MouseEvent) => {
+    // 编辑框内的点击交给浏览器做原生光标定位 / 拖选：阻止事件冒泡到 CodeMirror。
+    // 否则 tableClickHandler 对编辑框目标返回 true，CM 会替我们 preventDefault，
+    // 浏览器无法移动 contenteditable 光标（只剩方向键可动）。
+    e.stopPropagation();
+  };
   editor.addEventListener("keydown", onKeyDown);
   editor.addEventListener("blur", onBlur);
   editor.addEventListener("compositionstart", onCompositionStart);
   editor.addEventListener("compositionend", onCompositionEnd);
   editor.addEventListener("input", onInput);
+  editor.addEventListener("mousedown", onMouseDown);
   activeCellEdit = {
     from,
     row,
@@ -938,6 +945,7 @@ export function editTableCell(
       editor.removeEventListener("compositionstart", onCompositionStart);
       editor.removeEventListener("compositionend", onCompositionEnd);
       editor.removeEventListener("input", onInput);
+      editor.removeEventListener("mousedown", onMouseDown);
     },
   };
   editor.focus();
@@ -945,6 +953,24 @@ export function editTableCell(
   // Tab 换格时落到文本末尾，继续输入即可追加。
   const caret = point ? caretOffsetFromPoint(editor, point.x, point.y) : null;
   setEditorCaret(editor, caret ?? initialText.length);
+}
+
+/**
+ * 按 doc 区间定位表格 widget 的 <table> DOM。
+ * 不能用 view.dom.querySelector：多表文档里它永远返回第一张表，
+ * Tab 换格会把编辑框挂到错误表格的单元格上（与 deleteTable 的反查方式一致）。
+ */
+function findTableElByRange(view: EditorView, from: number, to: number): HTMLElement | null {
+  for (const el of view.dom.querySelectorAll<HTMLElement>(".cm-md-table")) {
+    let pos: number;
+    try {
+      pos = view.posAtDOM(el);
+    } catch {
+      continue; // 元素已脱离视图，跳过
+    }
+    if (pos >= from && pos <= to) return el;
+  }
+  return null;
 }
 
 /** 编辑态下的 Tab / Shift-Tab：在同一张表的单元格间循环 */
@@ -955,7 +981,7 @@ function navigateEditableCell(view: EditorView, dir: 1 | -1): boolean {
   const found = cellAt(view.state, coord);
   if (!found?.model) return false;
   const model = found.model;
-  const tableEl = view.dom.querySelector<HTMLElement>(".cm-md-table");
+  const tableEl = findTableElByRange(view, model.from, model.to);
   if (!tableEl) return false;
   const flat: CellCoord[] = [];
   model.rows.forEach((r, ri) => {

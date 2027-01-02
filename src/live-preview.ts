@@ -1446,6 +1446,33 @@ function isTouched(
   return false;
 }
 
+/**
+ * 变更行在最新语法树里是否命中 Table 节点。
+ * 取代旧的「插入文本含 |...| 正则」门控：逐字输入新表格（每次 transaction 只有一个字符）、
+ * 表格前一行补出表头、粘贴省略首管道的表格，正则都匹配不到，导致表格迟迟不渲染；
+ * 直接查语法树对这三种情况都准确，且 Lezer 增量解析成本很低。
+ */
+function changedLinesHitTable(state: EditorState, ranges: Array<[number, number]>): boolean {
+  if (!ranges.length) return false;
+  const doc = state.doc;
+  const tree = ensureSyntaxTree(state, doc.length, 200) ?? syntaxTree(state);
+  for (const [a, b] of ranges) {
+    const fromLine = doc.lineAt(Math.min(a, doc.length)).number;
+    const toLine = doc.lineAt(Math.min(b, doc.length)).number;
+    for (let n = fromLine; n <= toLine; n++) {
+      const line = doc.line(n);
+      // 空行不可能属于表格（GFM 表格行不能为空）
+      if (!line.length) continue;
+      let node: SyntaxNode | null = tree.resolveInner(line.from, 1);
+      while (node) {
+        if (node.name === "Table") return true;
+        node = node.parent;
+      }
+    }
+  }
+  return false;
+}
+
 export const tableField = StateField.define<TableState>({
   create: (state) => scanTables(state),
   update(value, tr) {
@@ -1453,20 +1480,17 @@ export const tableField = StateField.define<TableState>({
     if (tr.effects.some((e) => e.is(refreshTablesEffect))) return scanTables(tr.state);
     if (!tr.docChanged) return value;
     const ranges: Array<[number, number]> = [];
-    let tableLikeInsert = false;
-    tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
-      if (toB > fromB) {
-        const text = tr.newDoc.sliceString(fromB, toB);
-        if (/(?:^|\n)\s*\|[^\n]*\|/.test(text)) tableLikeInsert = true;
-      }
+    const newRanges: Array<[number, number]> = [];
+    tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      ranges.push([fromA, toA]);
+      newRanges.push([fromB, toB]);
     });
-    tr.changes.iterChangedRanges((fromA, toA) => ranges.push([fromA, toA]));
-
-    // 新增/粘贴整段表格语法：结构变化，全文重扫
-    if (tableLikeInsert) return scanTables(tr.state);
 
     // 表格源码真的变了（或紧邻表格的下一行被编辑）：重扫以反映新内容（单元格编辑提交也走这里）
     if (value.tables.some((t) => isTouched(t, ranges, tr.startState))) return scanTables(tr.state);
+
+    // 变更行命中语法树的 Table 节点：新表格诞生 / 表格前一行并入 / 表格粘贴，全文重扫
+    if (changedLinesHitTable(tr.state, newRanges)) return scanTables(tr.state);
 
     // 表格外的编辑：映射区间、复用 decoration
     const tables = value.tables
