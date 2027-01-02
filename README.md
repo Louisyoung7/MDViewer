@@ -52,6 +52,7 @@
 ### 📝 Live Preview 与源码模式
 
 - 标题、粗体 / 斜体 / 删除线、行内代码、链接、图片、引用、分割线、列表与任务列表（可点击勾选）
+- 自动链接：尖括号 `<https://...>`、`<邮箱>` 与 GFM 裸链接（`https://...`、`www....`、裸邮箱）在正文、表格单元格与 HTML 容器内嵌 Markdown 中统一渲染为可点击链接
 - 光标进入节点显示源码，移出恢复渲染；支持一键切换 Live / Source 模式；VS Code 编辑器标题栏铅笔按钮可在新标签页查看并编辑文档源码
 - 文档始终是纯 Markdown，无专有格式或锁定
 
@@ -431,7 +432,7 @@ npm run lint                # Biome 代码检查与格式校验
 npm run format              # Biome 自动格式化
 npm run format:check        # 仅校验格式
 
-npm run test:unit           # Vitest 单元测试（172 条）
+npm run test:unit           # Vitest 单元测试（180 条）
 npm run test:e2e            # 构建并运行全部 verify-* 端到端验证
 npm test                    # lint + typecheck + 单测 + E2E 全量验证
 npm run verify              # 仅运行 E2E 验证脚本（需先 build:all）

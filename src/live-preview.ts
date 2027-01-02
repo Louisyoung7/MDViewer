@@ -28,6 +28,7 @@ import {
 } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { headingAnchorsOf, parseAnchorHref, resolveAnchor } from "./anchors";
+import { resolveAutolinkHref } from "./autolink";
 import {
   playEnterMotion,
   playExitMotion,
@@ -514,7 +515,6 @@ const INLINE_MARKS = new Set([
   "SubscriptMark",
   "SuperscriptMark",
   "LinkMark",
-  "URL",
 ]);
 /**
  * 带定界标记的行内节点 -> 标记节点名。
@@ -584,7 +584,9 @@ function parseTable(
 /** 从语法树节点中取出链接目标 URL */
 function linkUrlOf(state: EditorState, node: SyntaxNode): string | null {
   for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
-    if (ch.name === "URL") return state.sliceDoc(ch.from, ch.to).trim();
+    if (ch.name === "URL") {
+      return state.sliceDoc(ch.from, ch.to).trim().replace(/^</, "").replace(/>$/, "");
+    }
   }
   const raw = state.sliceDoc(node.from, node.to);
   const m = /\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/.exec(raw);
@@ -598,7 +600,7 @@ interface LinkTarget {
 }
 
 /** 光标位置的祖先链里是否有可打开的链接（含自动链接） */
-function findLinkAt(state: EditorState, pos: number): LinkTarget | null {
+export function findLinkAt(state: EditorState, pos: number): LinkTarget | null {
   const node = syntaxTree(state).resolveInner(pos, -1);
   for (let n: SyntaxNode | null = node; n; n = n.parent) {
     if (n.name === "Image") return null;
@@ -606,9 +608,33 @@ function findLinkAt(state: EditorState, pos: number): LinkTarget | null {
       const url = linkUrlOf(state, n);
       return url ? { url, from: n.from, to: n.to } : null;
     }
-    if (n.name === "URL" || n.name === "Autolink") {
-      const raw = state.sliceDoc(n.from, n.to).trim().replace(/^<|>$/g, "");
-      if (isSafeLink(raw)) return { url: raw, from: n.from, to: n.to };
+    if (n.name === "Autolink") {
+      let urlNode: SyntaxNode | null = null;
+      for (let ch = n.firstChild; ch; ch = ch.nextSibling) {
+        if (ch.name === "URL") {
+          urlNode = ch;
+          break;
+        }
+      }
+      const visible = urlNode
+        ? state.sliceDoc(urlNode.from, urlNode.to)
+        : state.sliceDoc(n.from, n.to).replace(/^</, "").replace(/>$/, "");
+      const url = resolveAutolinkHref(visible);
+      if (url && isSafeLink(url)) {
+        return { url, from: urlNode?.from ?? n.from, to: urlNode?.to ?? n.to };
+      }
+      return null;
+    }
+    if (n.name === "URL") {
+      const parentName = n.parent?.name;
+      // 链接 / 图片的目标地址不是可见文字，交给祖先 Link 处理或由 Image 返回 null
+      if (parentName === "Link" || parentName === "Image") continue;
+      const visible = state.sliceDoc(n.from, n.to).trim();
+      const url = resolveAutolinkHref(visible);
+      if (url && isSafeLink(url)) {
+        return { url, from: n.from, to: n.to };
+      }
+      return null;
     }
   }
   return null;
@@ -1052,6 +1078,24 @@ function buildDecorations(
           const ln = doc.lineAt(nFrom).number;
           if (!activeLines.has(ln)) out.push(hide.range(nFrom, nTo));
           else out.push(mark("cm-md-source").range(nFrom, nTo));
+          return;
+        }
+
+        // ---- URL 节点：只有链接 / 图片的目标地址需要隐藏；Autolink 与 GFM 裸链接的
+        // URL 本身就是可见文字，必须保留并套用链接样式，否则整段链接会凭空消失 ----
+        if (name === "URL") {
+          const p = ref.node.parent;
+          if (p && (p.name === "Link" || p.name === "Image")) {
+            if (!touches(sel, p.from, p.to)) out.push(hide.range(nFrom, nTo));
+            else out.push(mark("cm-md-source").range(nFrom, nTo));
+            return;
+          }
+          const parentActive = p?.name === "Autolink" && touches(sel, p.from, p.to);
+          if (parentActive || touches(sel, nFrom, nTo)) {
+            out.push(mark("cm-md-source").range(nFrom, nTo));
+          } else {
+            out.push(mark("cm-md-link").range(nFrom, nTo));
+          }
           return;
         }
 

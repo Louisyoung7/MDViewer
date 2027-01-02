@@ -19,7 +19,6 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
-import { GFM, Subscript, Superscript } from "@lezer/markdown";
 import {
   type CodeBlockSettings,
   codeBlockSettingsField,
@@ -30,6 +29,7 @@ import type { EditorHost } from "./host";
 import { createHtmlField } from "./html-block";
 import { markdownKeymap } from "./keymap";
 import { createLivePreview, tableField } from "./live-preview";
+import { markdownExtensions } from "./markdown-config";
 import { mathClickHandler, mathField } from "./math";
 import { mermaidClickHandler, mermaidField, mermaidThemePlugin } from "./mermaid";
 import type { EditorTypography } from "./protocol";
@@ -101,7 +101,7 @@ export function createEditor(opts: CreateEditorOptions) {
       // 语言解析走精确匹配（未知语言 / text 等纯文本返回 null，不高亮也不报错）
       markdown({
         base: markdownLanguage,
-        extensions: [GFM, Subscript, Superscript],
+        extensions: markdownExtensions,
         codeLanguages: resolveCodeLanguage,
         // 续行/退格/快捷键统一由 src/keymap.ts 接管，避免内置高优先级键位抢先
         addKeymap: false,

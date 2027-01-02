@@ -12,22 +12,9 @@ import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { parseAnchorHref } from "./anchors";
 import type { EditorHost } from "./host";
-import {
-  type HtmlImageAttrs,
-  htmlInlineElementTag,
-  type InlineHtmlTag,
-  type ParsedHtmlTag,
-  pairInlineHtmlTags,
-  parseHtmlImgAttrs,
-  parseHtmlTag,
-} from "./html-inline";
-import {
-  ATOMIC_INLINE_TAGS,
-  INLINE_HTML_RENDER_MAP,
-  isAllowedHref,
-  isAllowedSrc,
-} from "./html-policy";
-import { findInlineMathInLine, renderMathInto } from "./math";
+import { isAllowedHref } from "./html-policy";
+import { renderInlineMarkdown } from "./inline-render";
+import { findInlineMathInLine } from "./math";
 
 export type Align = "left" | "center" | "right";
 
@@ -35,46 +22,6 @@ export type Align = "left" | "center" | "right";
 export const refreshTablesEffect = StateEffect.define<null>();
 
 /* ---------------- 单元格内联格式渲染 ---------------- */
-
-/**
- * 单元格内联标记：行内代码优先；其次粗体 / 删除线 / 斜体 / 链接；
- * 最后匹配 HTML 注释与行内标签（HTML 标签放在后面，避免抢走 Markdown 语法）。
- * 带引号的属性值允许包含 `>`。
- */
-const INLINE_TOKEN_SOURCE =
-  "(`[^`\\n]+`)|(\\*\\*[^*\\n]+\\*\\*)|(~~[^~\\n]+~~)|(\\*[^*\\n]+\\*)|(_[^_\\n]+_)|(\\[[^\\]\\n]+\\]\\([^)\\s]+\\))|(<!--[\\s\\S]*?-->)|(<\\/?[a-zA-Z](?:[^>\"']|\"[^\"]*\"|'[^']*')*>)";
-
-type InlineToken =
-  | { kind: "text"; text: string }
-  | { kind: "math"; tex: string; source: string }
-  | { kind: "markdown"; token: string }
-  | { kind: "comment" }
-  | { kind: "html"; from: number; to: number; tag: ParsedHtmlTag };
-
-function tokenizeMarkup(chunk: string, base: number): InlineToken[] {
-  const re = new RegExp(INLINE_TOKEN_SOURCE, "g");
-  const tokens: InlineToken[] = [];
-  let last = 0;
-  let m = re.exec(chunk);
-  while (m) {
-    if (m.index > last) tokens.push({ kind: "text", text: chunk.slice(last, m.index) });
-    const raw = m[0];
-    if (raw.startsWith("<!--")) {
-      tokens.push({ kind: "comment" });
-    } else if (raw.startsWith("<")) {
-      const tag = parseHtmlTag(raw);
-      if (tag)
-        tokens.push({ kind: "html", from: base + m.index, to: base + m.index + raw.length, tag });
-      else tokens.push({ kind: "text", text: raw });
-    } else {
-      tokens.push({ kind: "markdown", token: raw });
-    }
-    last = m.index + raw.length;
-    m = re.exec(chunk);
-  }
-  if (last < chunk.length) tokens.push({ kind: "text", text: chunk.slice(last) });
-  return tokens;
-}
 
 /** 表格里的链接节点：外链交给宿主打开，文内锚点派发 md-anchor 事件 */
 function createTableAnchor(url: string, host: EditorHost): HTMLAnchorElement | null {
@@ -101,194 +48,23 @@ function createTableAnchor(url: string, host: EditorHost): HTMLAnchorElement | n
   return a;
 }
 
-function createTableImage(attrs: HtmlImageAttrs, host: EditorHost): HTMLImageElement | null {
-  let src = attrs.src;
-  if (host.resolveImageSrc) src = host.resolveImageSrc(src);
-  if (!isAllowedSrc(src)) return null;
-  const img = document.createElement("img");
-  img.src = src;
-  img.alt = attrs.alt;
-  img.loading = "lazy";
-  img.decoding = "async";
-  if (attrs.title) img.title = attrs.title;
-  if (attrs.width) img.style.width = attrs.width;
-  if (attrs.height) img.style.height = attrs.height;
-  else if (attrs.width) img.style.height = "auto";
-  if (attrs.align === "left") {
-    img.style.float = "left";
-    img.style.marginRight = "6px";
-  } else if (attrs.align === "right") {
-    img.style.float = "right";
-    img.style.marginLeft = "6px";
-  } else if (attrs.align === "center") {
-    img.style.display = "block";
-    img.style.marginLeft = "auto";
-    img.style.marginRight = "auto";
-  } else if (attrs.align) {
-    img.style.verticalAlign = attrs.align;
-  }
-  return img;
-}
-
 /**
- * 把一段单元格文本渲染为 DOM：先切出数学公式，再统一 tokenize Markdown 与 HTML，
- * 成对 HTML 标签按栈配对（未闭合 / 多余标签保持原文），原子标签渲染为真实元素。
+ * 把单元格 Markdown 源码渲染为行内格式。
+ * 与 HTML 容器内嵌 Markdown 共用 inline-render.ts，不再维护独立的 regex tokenizer，
+ * 自动链接 / 行内 HTML / 公式 / 嵌套格式的行为与 Live Preview 保持一致。
  */
-function appendInline(parent: Node, text: string, depth: number, host: EditorHost): void {
-  const tokens: InlineToken[] = [];
-  const matches = text.includes("$") ? findInlineMathInLine(text, 0, []) : [];
-  let cursor = 0;
-  for (const m of matches) {
-    if (m.from > cursor) tokens.push(...tokenizeMarkup(text.slice(cursor, m.from), cursor));
-    tokens.push({ kind: "math", tex: m.tex, source: text.slice(m.from, m.to) });
-    cursor = m.to;
-  }
-  if (cursor < text.length) tokens.push(...tokenizeMarkup(text.slice(cursor), cursor));
-  renderInlineTokens(parent, tokens, depth, host);
-}
-
-/** 把 token 流建成 DOM；HTML 元素栈与 Markdown 递归渲染共用同一个当前容器 */
-function renderInlineTokens(
-  parent: Node,
-  tokens: InlineToken[],
-  depth: number,
-  host: EditorHost,
-): void {
-  const htmlTags: InlineHtmlTag[] = [];
-  const tokenIndexByFrom = new Map<number, number>();
-  tokens.forEach((token, index) => {
-    if (token.kind !== "html") return;
-    htmlTags.push({
-      name: token.tag.name,
-      from: token.from,
-      to: token.to,
-      closing: token.tag.closing,
-      selfClosing: token.tag.selfClosing,
-      attrs: token.tag.attrs,
-      raw: token.tag.raw,
-      parent: null,
-    });
-    tokenIndexByFrom.set(token.from, index);
-  });
-  const openPairs = new Map<number, { name: string }>();
-  const closePairs = new Set<number>();
-  for (const pair of pairInlineHtmlTags(htmlTags, INLINE_HTML_RENDER_MAP)) {
-    const openIdx = tokenIndexByFrom.get(pair.open.from);
-    const closeIdx = tokenIndexByFrom.get(pair.close.from);
-    if (openIdx === undefined || closeIdx === undefined) continue;
-    openPairs.set(openIdx, { name: pair.open.name });
-    closePairs.add(closeIdx);
-  }
-
-  const stack: Array<{ name: string; el: HTMLElement }> = [];
-  const current = (): Node => (stack.length > 0 ? stack[stack.length - 1].el : parent);
-
-  for (let index = 0; index < tokens.length; index++) {
-    const token = tokens[index];
-    if (token.kind === "text") {
-      current().appendChild(document.createTextNode(token.text));
-      continue;
-    }
-    if (token.kind === "comment") continue;
-    if (token.kind === "math") {
-      const span = document.createElement("span");
-      span.className = "cm-md-math cm-md-math-inline";
-      renderMathInto(span, token.tex, false, token.source);
-      current().appendChild(span);
-      continue;
-    }
-    if (token.kind === "html") {
-      const openPair = openPairs.get(index);
-      if (openPair) {
-        const el = document.createElement(htmlInlineElementTag(openPair.name));
-        if (openPair.name === "code") el.className = "cm-md-table-code";
-        if (openPair.name === "a") {
-          const anchor = createTableAnchor(token.tag.attrs.href?.trim() ?? "", host);
-          if (!anchor) {
-            current().appendChild(document.createTextNode(token.tag.raw));
-            continue;
-          }
-          current().appendChild(anchor);
-          stack.push({ name: "a", el: anchor });
-          continue;
-        }
-        current().appendChild(el);
-        stack.push({ name: openPair.name, el });
-        continue;
-      }
-      if (closePairs.has(index)) {
-        let matched = false;
-        for (let i = stack.length - 1; i >= 0; i--) {
-          if (stack[i].name === token.tag.name) {
-            stack.length = i;
-            matched = true;
-            break;
-          }
-        }
-        if (!matched) current().appendChild(document.createTextNode(token.tag.raw));
-        continue;
-      }
-      if (!token.tag.closing && ATOMIC_INLINE_TAGS.has(token.tag.name)) {
-        if (token.tag.name === "img") {
-          const attrs = parseHtmlImgAttrs(token.tag.attrs);
-          const img = attrs ? createTableImage(attrs, host) : null;
-          if (img) {
-            current().appendChild(img);
-            continue;
-          }
-        } else {
-          current().appendChild(document.createElement(token.tag.name));
-          continue;
-        }
-      }
-      // 未配对 / 不支持的标签：按源码显示，避免内容消失
-      current().appendChild(document.createTextNode(token.tag.raw));
-      continue;
-    }
-    // ---- Markdown 内联标记 ----
-    const raw = token.token;
-    if (raw.startsWith("`")) {
-      const code = document.createElement("code");
-      code.className = "cm-md-table-code";
-      code.textContent = raw.slice(1, -1);
-      current().appendChild(code);
-    } else if (raw.startsWith("**")) {
-      const el = document.createElement("strong");
-      appendInlineOrText(el, raw.slice(2, -2), depth, host);
-      current().appendChild(el);
-    } else if (raw.startsWith("~~")) {
-      const el = document.createElement("del");
-      appendInlineOrText(el, raw.slice(2, -2), depth, host);
-      current().appendChild(el);
-    } else if (raw.startsWith("*") || raw.startsWith("_")) {
-      const el = document.createElement("em");
-      appendInlineOrText(el, raw.slice(1, -1), depth, host);
-      current().appendChild(el);
-    } else {
-      const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(raw);
-      const url = link?.[2] ?? "";
-      const anchor = link ? createTableAnchor(url, host) : null;
-      if (link && anchor) {
-        anchor.textContent = link[1];
-        current().appendChild(anchor);
-      } else {
-        // 不支持的协议（javascript: 等）退化为纯文本
-        current().appendChild(document.createTextNode(raw));
-      }
-    }
-  }
-}
-
-function appendInlineOrText(parent: Node, text: string, depth: number, host: EditorHost): void {
-  if (depth >= 3) parent.appendChild(document.createTextNode(text));
-  else appendInline(parent, text, depth + 1, host);
-}
-
-/** 把单元格 Markdown 源码渲染为受限的内联格式（只建 DOM 节点，绝不 innerHTML） */
 export function renderTableInline(container: HTMLElement, text: string): void {
   // 空单元格需要占位（CSS 伪元素）撑起行高，否则新插入的行会明显比其它行矮
   container.classList.toggle("cm-md-table-cell-empty", text.length === 0);
-  appendInline(container, text, 0, tableHost);
+  renderInlineMarkdown(container, text, {
+    host: tableHost,
+    codeClass: "cm-md-table-code",
+    linkClass: "cm-md-table-link",
+    imageClass: "cm-md-html-img",
+    allowInlineHtml: true,
+    createLink: (url) => createTableAnchor(url, tableHost),
+    resolveImageSrc: (src) => (tableHost.resolveImageSrc ? tableHost.resolveImageSrc(src) : src),
+  });
 }
 
 /* ---------------- 表格模型（命令与导航共用） ---------------- */

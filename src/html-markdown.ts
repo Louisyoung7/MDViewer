@@ -5,228 +5,31 @@
  * 只创建 DOM 节点（绝不 innerHTML），只支持文档里常见的一组块级 / 内联语法：
  * 标题、段落、列表、引用、代码块、分割线、强调、删除线、行内代码、链接、图片、行内公式。
  */
+import { matchAngleAutolinkAt } from "./autolink";
 import type { EditorHost } from "./host";
-import { isAllowedHref, isAllowedSrc } from "./html-policy";
-import { findInlineMathInLine, renderMathInto } from "./math";
+import { renderInlineMarkdown } from "./inline-render";
 
 export interface MarkdownMiniOptions {
   host?: EditorHost;
 }
 
-function appendText(parent: Node, text: string): void {
-  if (text) parent.appendChild(document.createTextNode(text));
-}
-
-function isEscapable(ch: string | undefined): boolean {
-  return ch !== undefined && /[\\`*_{}[\]()#+\-.!~>|]/.test(ch);
-}
-
-interface LinkMatch {
-  label: string;
-  url: string;
-  end: number;
-}
-
-/** 从 `[label](url)` 的 `[` 位置解析链接；失败返回 null */
-function parseInlineLink(text: string, open: number): LinkMatch | null {
-  let depth = 0;
-  let close = -1;
-  for (let i = open; i < text.length; i++) {
-    if (text[i] === "\\") {
-      i++;
-      continue;
-    }
-    if (text[i] === "[") depth++;
-    else if (text[i] === "]") {
-      depth--;
-      if (depth === 0) {
-        close = i;
-        break;
-      }
-    }
-  }
-  if (close <= open || text[close + 1] !== "(") return null;
-  let paren = 0;
-  let end = -1;
-  for (let i = close + 1; i < text.length; i++) {
-    if (text[i] === "\\") {
-      i++;
-      continue;
-    }
-    if (text[i] === "(") paren++;
-    else if (text[i] === ")") {
-      paren--;
-      if (paren === 0) {
-        end = i;
-        break;
-      }
-    }
-  }
-  if (end === -1) return null;
-  const target = text.slice(close + 2, end).trim();
-  if (!target) return null;
-  // 去掉可选 title（"..." / '...'）
-  const url = target.split(/\s+/)[0].replace(/^<|>$/g, "");
-  return { label: text.slice(open + 1, close), url, end: end + 1 };
-}
-
-function appendImage(parent: Node, match: LinkMatch): boolean {
-  // 只校验协议并写入原始 src；宿主 resolveImageSrc 统一由 html-block 的装饰阶段处理一次
-  if (!isAllowedSrc(match.url)) return false;
-  const img = document.createElement("img");
-  img.setAttribute("src", match.url);
-  img.alt = match.label;
-  img.loading = "lazy";
-  img.decoding = "async";
-  img.className = "cm-md-html-img";
-  parent.appendChild(img);
-  return true;
-}
-
-/** 在 text[i] 开始处寻找成对定界符（跳过转义），返回闭定界符起点；找不到返回 -1 */
-function findClosing(text: string, from: number, delim: string): number {
-  let i = from;
-  while (i < text.length) {
-    if (text[i] === "\\") {
-      i += 2;
-      continue;
-    }
-    if (text.startsWith(delim, i)) return i;
-    i++;
-  }
-  return -1;
-}
-
-function appendInlineMarkup(
-  parent: Node,
-  text: string,
-  host: EditorHost | undefined,
-  depth: number,
-): void {
-  let buf = "";
-  const flush = () => {
-    appendText(parent, buf);
-    buf = "";
-  };
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\\" && isEscapable(text[i + 1])) {
-      buf += text[i + 1];
-      i += 2;
-      continue;
-    }
-    if (ch === "`") {
-      let ticks = 1;
-      while (text[i + ticks] === "`") ticks++;
-      const close = text.indexOf("`".repeat(ticks), i + ticks);
-      if (close !== -1) {
-        flush();
-        const code = document.createElement("code");
-        code.textContent = text.slice(i + ticks, close);
-        parent.appendChild(code);
-        i = close + ticks;
-        continue;
-      }
-    }
-    if (ch === "!" && text[i + 1] === "[") {
-      const match = parseInlineLink(text, i + 1);
-      if (match && depth < 4 && appendImage(parent, match)) {
-        i = match.end;
-        continue;
-      }
-    }
-    if (ch === "[") {
-      const match = parseInlineLink(text, i);
-      if (match) {
-        flush();
-        const href = match.url.trim();
-        const allowed = isAllowedHref(href);
-        const a = document.createElement("a");
-        a.className = "cm-md-html-link";
-        if (allowed) {
-          a.setAttribute("href", href);
-          a.setAttribute(
-            "title",
-            href.startsWith("#") ? `跳转到 ${href}` : "Ctrl/Cmd + 点击打开链接",
-          );
-        }
-        if (depth < 4) appendInline(a, match.label, host, depth + 1);
-        else appendText(a, match.label);
-        parent.appendChild(a);
-        i = match.end;
-        continue;
-      }
-    }
-    if (text.startsWith("**", i) || text.startsWith("__", i)) {
-      const delim = text.slice(i, i + 2);
-      const close = findClosing(text, i + 2, delim);
-      if (close > i + 2) {
-        flush();
-        const strong = document.createElement("strong");
-        if (depth < 4) appendInline(strong, text.slice(i + 2, close), host, depth + 1);
-        else appendText(strong, text.slice(i + 2, close));
-        parent.appendChild(strong);
-        i = close + 2;
-        continue;
-      }
-    }
-    if (text.startsWith("~~", i)) {
-      const close = findClosing(text, i + 2, "~~");
-      if (close > i + 2) {
-        flush();
-        const del = document.createElement("del");
-        if (depth < 4) appendInline(del, text.slice(i + 2, close), host, depth + 1);
-        else appendText(del, text.slice(i + 2, close));
-        parent.appendChild(del);
-        i = close + 2;
-        continue;
-      }
-    }
-    if (ch === "*" || ch === "_") {
-      const prev = i > 0 ? text[i - 1] : undefined;
-      const wordBoundary = ch === "*" || !prev || !/[a-zA-Z0-9]/.test(prev);
-      if (wordBoundary && text[i + 1] !== ch && text[i + 1] !== " ") {
-        const close = findClosing(text, i + 1, ch);
-        if (close > i + 1 && text[close - 1] !== " ") {
-          flush();
-          const em = document.createElement("em");
-          if (depth < 4) appendInline(em, text.slice(i + 1, close), host, depth + 1);
-          else appendText(em, text.slice(i + 1, close));
-          parent.appendChild(em);
-          i = close + 1;
-          continue;
-        }
-      }
-    }
-    buf += ch;
-    i++;
-  }
-  flush();
-}
-
-/** 渲染一段行内 Markdown（先切出行内公式，再处理其它标记） */
+/**
+ * 行内 Markdown 统一交给 inline-render.ts（与表单元格共用同一套 Lezer 行内解析与渲染）。
+ * `allowInlineHtml: false`：HTML 容器内的真实标签已由 DOMParser 建成 DOM，
+ * 文本节点里剩下的尖括号只可能来自实体转义或自动链接，不应再按 HTML 标签解释。
+ */
 export function appendMarkdownInline(
   parent: Node,
   text: string,
   host?: EditorHost,
-  depth = 0,
+  _depth = 0,
 ): void {
-  const matches = depth < 4 && text.includes("$") ? findInlineMathInLine(text, 0, []) : [];
-  let cursor = 0;
-  for (const m of matches) {
-    if (m.from > cursor) {
-      appendInlineMarkup(parent, text.slice(cursor, m.from), host, depth);
-    }
-    const span = document.createElement("span");
-    span.className = "cm-md-math cm-md-math-inline";
-    renderMathInto(span, m.tex, false, text.slice(m.from, m.to));
-    parent.appendChild(span);
-    cursor = m.to;
-  }
-  if (cursor < text.length) {
-    appendInlineMarkup(parent, text.slice(cursor), host, depth);
-  }
+  renderInlineMarkdown(parent, text, {
+    host,
+    linkClass: "cm-md-html-link",
+    imageClass: "cm-md-html-img",
+    allowInlineHtml: false,
+  });
 }
 
 function appendInline(
@@ -336,6 +139,14 @@ function maskInlineCode(line: string): string {
   while (i < line.length) {
     const ch = line[i];
     if (ch === "<") {
+      // Markdown 尖括号自动链接先转成实体，避免 DOMParser 把 <https://...> 当成 HTML 标签；
+      // 实体在 DOMParser 文本节点里还原为原文，再由统一行内渲染层识别为链接
+      const autolink = matchAngleAutolinkAt(line, i);
+      if (autolink) {
+        out += `&lt;${escapeText(autolink.autolink.text)}&gt;`;
+        i = autolink.end;
+        continue;
+      }
       // 跳过 HTML 标签（引号内的 > 不算结束）
       let j = i + 1;
       let quote = "";
@@ -375,8 +186,9 @@ function maskInlineCode(line: string): string {
 
 /**
  * 在交给 DOMParser 做 HTML 解析前，把 Markdown 围栏代码块与行内代码里的 `<` / `>` / `&`
- * 转成实体，避免代码示例里的 `</details>`、`<div>` 被 HTML 解析器提前闭合容器或拆成元素。
- * DOMParser 解码实体后，Markdown 渲染器拿到的仍是原始代码文本。
+ * 转成实体，避免代码示例里的 `</details>`、`<div>` 被 HTML 解析器提前闭合容器或拆成元素；
+ * 尖括号自动链接（`<https://...>` / `<user@example.com>`）同样转成实体，防止被当作未知标签。
+ * DOMParser 解码实体后，Markdown 渲染器拿到的仍是原始文本。
  */
 export function maskMarkdownCode(source: string): string {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");

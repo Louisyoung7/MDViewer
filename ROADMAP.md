@@ -42,7 +42,7 @@
 
 - Biome lint + 两侧 `tsc --noEmit` + Vitest 单测 + Playwright E2E（`verify-ui / layout / resize / outline / svg / vscode-webview / extension`）+ `bench.mjs` 基准
 - **Lint（Biome）**：全绿（Windows / ubuntu 一致）——`.gitattributes` 已把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，与 Biome 默认的 LF 格式化对齐
-- **单测**：20 个测试文件 / 172 条用例，全绿
+- **单测**：21 个测试文件 / 180 条用例，全绿
 - **E2E**：7 个脚本共 **308 条断言全绿**（ui 85 / layout 27 / resize 16 / outline 14 / svg 9 / vscode-webview 75 / extension 82）；路径断言已改为与分隔符无关的比较，光标持久化偶发项已修复（见 A5）
 - `.workbuddy/` 已列入 `.gitignore`（仅本地留存），对外记录以 `extension/CHANGELOG.md` 与 git log 为准
 

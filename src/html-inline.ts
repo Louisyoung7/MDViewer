@@ -9,6 +9,7 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
+import { matchAngleAutolinkAt, parseAngleAutolink } from "./autolink";
 import { INLINE_HTML_RENDER_MAP, isAllowedHref, isAllowedSrc } from "./html-policy";
 
 export interface ParsedHtmlTag {
@@ -68,6 +69,8 @@ const ATTR_NAME_STOP = /[\s=/>]/;
 export function parseHtmlTag(raw: string): ParsedHtmlTag | null {
   const source = raw.trim();
   if (!source.startsWith("<") || !source.endsWith(">")) return null;
+  // `<https://...>` / `<user@example.com>` 是 Markdown 自动链接，不是 HTML 标签
+  if (parseAngleAutolink(source)) return null;
   const n = source.length;
   let i = 1;
   const skipWs = () => {
@@ -253,6 +256,12 @@ export function scanHtmlTags(source: string): ScannedHtmlTag[] {
     const lt = source.indexOf("<", i);
     if (lt === -1) break;
     i = lt;
+    // Markdown 自动链接不是 HTML 标签，整段跳过（含 `<https://...>` 与 `<user@example.com>`）
+    const autolink = matchAngleAutolinkAt(source, i);
+    if (autolink) {
+      i = autolink.end;
+      continue;
+    }
     if (source.startsWith("<!--", i)) {
       const end = source.indexOf("-->", i + 4);
       i = end === -1 ? n : end + 3;
