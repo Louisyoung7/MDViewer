@@ -118,3 +118,71 @@ describe("行列不齐的表格渲染", () => {
     expect(rows[2]!.cells[1]!.textContent).toBe("");
   });
 });
+
+/**
+ * 回归：增量重扫（tableField.update 不再全文重扫，只解析受影响的表）。
+ * 三个纯增量路径：跨表编辑复用、删行缩短、插段落拆表。
+ */
+describe("tableField 增量重扫", () => {
+  const SMALL = "| A |\n| --- |\n| 1 |\n| 2 |";
+
+  function mountBody(doc: string): EditorView {
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const v = new EditorView({ state: createMarkdownState(doc, [tableField]), parent });
+    view = v;
+    return v;
+  }
+
+  it("编辑第一张表时第二张表的 widget DOM 节点被复用（eq 命中不重建）", () => {
+    const doc = `${SMALL}\n\n${SMALL}`;
+    const v = mountBody(doc);
+    expect(v.state.field(tableField).tables).toHaveLength(2);
+    const els = () => v.dom.querySelectorAll(".cm-md-table");
+    const second = els()[1]!;
+
+    // 修改第一张表的单元格内容
+    const pos = doc.indexOf("1");
+    v.dispatch({ changes: { from: pos, to: pos + 1, insert: "9" } });
+
+    expect(els()[0]!.textContent).toContain("9");
+    // 第二张表内容未变：widget eq 复用，DOM 节点身份不变
+    expect(els()[1]).toBe(second);
+    expect(v.state.field(tableField).tables[1]!.rows[1]![0]).toBe("1");
+  });
+
+  it("删除表格中间一行后表格缩短，后续表区间正确平移", () => {
+    const doc = `${SMALL}\n\n${SMALL}`;
+    const v = mountBody(doc);
+    const secondFromBefore = v.state.field(tableField).tables[1]!.from;
+
+    // 删除第一张表的最后一行 "| 2 |\n"
+    const from = doc.indexOf("| 2 |");
+    v.dispatch({ changes: { from, to: from + "| 2 |\n".length, insert: "" } });
+
+    const tables = v.state.field(tableField).tables;
+    expect(tables).toHaveLength(2);
+    expect(tables[0]!.rows).toHaveLength(2);
+    expect(tables[0]!.rows[1]![0]).toBe("1");
+    expect(tables[1]!.from).toBe(secondFromBefore - "| 2 |\n".length);
+    // DOM 同步缩短
+    expect(v.dom.querySelectorAll(".cm-md-table")[0]!.rows.length).toBe(2);
+  });
+
+  it("表格中间插入段落行拆表：上半保留为表，下半退回普通文本", () => {
+    const doc = SMALL;
+    const v = mountBody(doc);
+
+    // 在 "| 2 |" 前插入段落行
+    const pos = doc.indexOf("| 2 |");
+    v.dispatch({ changes: { from: pos, insert: "段落\n" } });
+
+    const tables = v.state.field(tableField).tables;
+    expect(tables).toHaveLength(1);
+    expect(tables[0]!.rows).toHaveLength(2);
+    expect(tables[0]!.rows[1]![0]).toBe("1");
+    // 剩下的 "| 2 |" 行不再渲染成表格（孤行无分隔行不成表）
+    expect(v.dom.querySelectorAll(".cm-md-table")).toHaveLength(1);
+    expect(v.dom.querySelectorAll(".cm-md-table")[0]!.rows.length).toBe(2);
+  });
+});

@@ -16,6 +16,7 @@ import {
   type Extension,
   type Range,
   StateField,
+  type Transaction,
 } from "@codemirror/state";
 import {
   Decoration,
@@ -25,7 +26,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { headingAnchorsOf, parseAnchorHref, resolveAnchor } from "./anchors";
 import {
   playEnterMotion,
@@ -63,6 +64,7 @@ import {
 import { isMermaidBlockActive, mermaidBlocksOf } from "./mermaid";
 import { createPreviewButton } from "./preview-window";
 import {
+  cellRenderedText,
   deleteTable,
   mountTableHandles,
   parseTableBlock,
@@ -405,7 +407,10 @@ class TableWidget extends WidgetType {
         // tableClickHandler 用行列索引把点击映射到源码单元格
         el.dataset.row = String(ri);
         el.dataset.col = String(ci);
-        renderTableInline(el, (cells[ci] ?? "").trim());
+        const cellText = (cells[ci] ?? "").trim();
+        renderTableInline(el, cellText);
+        // 记录初始渲染文本，updateDOM 逐格增量时据此跳过未变化的格
+        cellRenderedText.set(el, cellText);
         // 悬停表头 / 行首出现的握柄：点击直接打开该列 / 该行的操作菜单
         mountTableHandles(el, view, table, ri, ci);
         const align = this.aligns[ci];
@@ -1450,30 +1455,83 @@ function isTouched(
 }
 
 /**
- * 变更行在最新语法树里是否命中 Table 节点。
- * 取代旧的「插入文本含 |...| 正则」门控：逐字输入新表格（每次 transaction 只有一个字符）、
- * 表格前一行补出表头、粘贴省略首管道的表格，正则都匹配不到，导致表格迟迟不渲染；
- * 直接查语法树对这三种情况都准确，且 Lezer 增量解析成本很低。
+ * 在语法树里找覆盖 pos 的 Table 节点。
+ * 两种 bias 都试：表格起止边界上单侧 resolveInner 会偏向相邻块导致漏找。
  */
-function changedLinesHitTable(state: EditorState, ranges: Array<[number, number]>): boolean {
-  if (!ranges.length) return false;
+function tableNodeAround(tree: Tree, pos: number): SyntaxNode | null {
+  for (const bias of [1, -1] as const) {
+    let node: SyntaxNode | null = tree.resolveInner(pos, bias);
+    while (node) {
+      if (node.name === "Table") return node;
+      node = node.parent;
+    }
+  }
+  return null;
+}
+
+/**
+ * 增量重扫：只解析受变更影响的表，其余表 mapPos 复用。
+ * - 被变更触碰的旧表（含紧邻下一行规则，同 isTouched）在新语法树里重解析：
+ *   表可能缩短、消失或扩展，旧区间映射后按边界找回 Table 节点；
+ * - 变更行直接命中 Table 节点：新表诞生 / 表格扩展 / 表格内单元格编辑提交。
+ * 取代旧的「命中即全文重扫」：大文档多表格时每次击键全文迭代解析所有表是打字卡顿的主因。
+ */
+function updateTablesIncremental(value: TableState, tr: Transaction): TableState {
+  const { changes, startState, state } = tr;
+  const ranges: Array<[number, number]> = [];
+  const newRanges: Array<[number, number]> = [];
+  changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    ranges.push([fromA, toA]);
+    newRanges.push([fromB, toB]);
+  });
+
   const doc = state.doc;
   const tree = ensureSyntaxTree(state, doc.length, 200) ?? syntaxTree(state);
-  for (const [a, b] of ranges) {
-    const fromLine = doc.lineAt(Math.min(a, doc.length)).number;
-    const toLine = doc.lineAt(Math.min(b, doc.length)).number;
+  const reparsed = new Map<string, TableData>();
+  const parseNode = (node: SyntaxNode) => {
+    const data = tableFromNode(state, node);
+    if (data) reparsed.set(`${data.from}:${data.to}`, data);
+  };
+
+  // 被触碰的旧表：映射到新文档后按两端边界重解析（找不到 Table 节点即表格已消失）
+  const touched = new Set<number>();
+  value.tables.forEach((t, i) => {
+    if (!isTouched(t, ranges, startState)) return;
+    touched.add(i);
+    for (const pos of [changes.mapPos(t.from, 1), changes.mapPos(t.to, -1)]) {
+      const node = tableNodeAround(tree, pos);
+      if (node) parseNode(node);
+    }
+  });
+
+  // 变更行命中 Table 节点：解析覆盖该行的表
+  for (const [b0, b1] of newRanges) {
+    const fromLine = doc.lineAt(Math.min(b0, doc.length)).number;
+    const toLine = doc.lineAt(Math.min(b1, doc.length)).number;
     for (let n = fromLine; n <= toLine; n++) {
       const line = doc.line(n);
       // 空行不可能属于表格（GFM 表格行不能为空）
       if (!line.length) continue;
-      let node: SyntaxNode | null = tree.resolveInner(line.from, 1);
-      while (node) {
-        if (node.name === "Table") return true;
-        node = node.parent;
-      }
+      const node = tableNodeAround(tree, line.from);
+      if (node) parseNode(node);
     }
   }
-  return false;
+
+  const tables: TableData[] = [];
+  value.tables.forEach((t, i) => {
+    if (touched.has(i)) return;
+    const from = changes.mapPos(t.from, 1);
+    const to = changes.mapPos(t.to, -1);
+    if (to <= from) return;
+    // 兜底：保留的旧表与重解析出的新表重叠时丢弃，以新表语义为准
+    for (const p of reparsed.values()) {
+      if (from <= p.to && to >= p.from) return;
+    }
+    tables.push({ ...t, from, to });
+  });
+  tables.push(...reparsed.values());
+  tables.sort((a, b) => a.from - b.from);
+  return rebuildTables(state, tables);
 }
 
 export const tableField = StateField.define<TableState>({
@@ -1482,27 +1540,8 @@ export const tableField = StateField.define<TableState>({
     // 提交 / 取消单元格编辑后强制重扫，避免复用旧 widget 的过期 DOM
     if (tr.effects.some((e) => e.is(refreshTablesEffect))) return scanTables(tr.state);
     if (!tr.docChanged) return value;
-    const ranges: Array<[number, number]> = [];
-    const newRanges: Array<[number, number]> = [];
-    tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
-      ranges.push([fromA, toA]);
-      newRanges.push([fromB, toB]);
-    });
-
-    // 表格源码真的变了（或紧邻表格的下一行被编辑）：重扫以反映新内容（单元格编辑提交也走这里）
-    if (value.tables.some((t) => isTouched(t, ranges, tr.startState))) return scanTables(tr.state);
-
-    // 变更行命中语法树的 Table 节点：新表格诞生 / 表格前一行并入 / 表格粘贴，全文重扫
-    if (changedLinesHitTable(tr.state, newRanges)) return scanTables(tr.state);
-
-    // 表格外的编辑：映射区间、复用 decoration
-    const tables = value.tables
-      .map((t) => ({ ...t, from: tr.changes.mapPos(t.from, 1), to: tr.changes.mapPos(t.to, -1) }))
-      .filter((t) => t.to > t.from);
-    return {
-      tables,
-      deco: value.deco.map(tr.changes),
-    };
+    // 增量重扫：只解析受影响的表，其余 mapPos 复用（语义与全文重扫等价）
+    return updateTablesIncremental(value, tr);
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });

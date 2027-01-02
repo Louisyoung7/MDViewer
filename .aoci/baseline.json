@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2027-01-01T09:20:07Z",
-  "updated_at": "2027-01-02T02:20:51Z",
+  "updated_at": "2027-01-02T02:27:58Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -47,9 +47,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "01166cd71db69dfbf8e2f9e525418b51ec482186f4b84ecd1339b10d03fdf6e7",
-      "size": 28705,
-      "normalized_sha256": "01166cd71db69dfbf8e2f9e525418b51ec482186f4b84ecd1339b10d03fdf6e7"
+      "sha256": "47b3e576fac6b2daa3e8a15ff2e05dc4bfe530934dc6ba9fd07d40eeb45dc23f",
+      "size": 28869,
+      "normalized_sha256": "47b3e576fac6b2daa3e8a15ff2e05dc4bfe530934dc6ba9fd07d40eeb45dc23f"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -370,9 +370,9 @@
     },
     "src/live-preview.ts": {
       "role": "index",
-      "sha256": "e8939107c0718744369777c00c06514b4b65e9159ea91c5b7d712df4b014d075",
-      "size": 57434,
-      "normalized_sha256": "e8939107c0718744369777c00c06514b4b65e9159ea91c5b7d712df4b014d075"
+      "sha256": "975d4d6793c65e394cb38f8cee6946e12954358722a2613b8fa1f6832e8ff746",
+      "size": 58776,
+      "normalized_sha256": "975d4d6793c65e394cb38f8cee6946e12954358722a2613b8fa1f6832e8ff746"
     },
     "src/main.ts": {
       "role": "index",
@@ -442,9 +442,9 @@
     },
     "src/table.ts": {
       "role": "index",
-      "sha256": "8d5afb4d441d7aec4a6738649a093e7f31de95c5a5810f994635c8c6a6640f7b",
-      "size": 61124,
-      "normalized_sha256": "8d5afb4d441d7aec4a6738649a093e7f31de95c5a5810f994635c8c6a6640f7b"
+      "sha256": "b515e240e2412654d9168c80ec3c7b398b801febd3a4a3fb3fc6c5e5d200e149",
+      "size": 61534,
+      "normalized_sha256": "b515e240e2412654d9168c80ec3c7b398b801febd3a4a3fb3fc6c5e5d200e149"
     },
     "src/theme.ts": {
       "role": "index",
@@ -556,9 +556,9 @@
     },
     "tests/table-field.test.ts": {
       "role": "index",
-      "sha256": "e29e90f4364421926c9ad578a9726f8faa0e73a79de2e1fc3fada7accfcbd7d0",
-      "size": 5188,
-      "normalized_sha256": "e29e90f4364421926c9ad578a9726f8faa0e73a79de2e1fc3fada7accfcbd7d0"
+      "sha256": "ce5ca8a44fee07ba7850552a2d0e8a556a68afe47f2e157c872a16a1b3366e6e",
+      "size": 7914,
+      "normalized_sha256": "ce5ca8a44fee07ba7850552a2d0e8a556a68afe47f2e157c872a16a1b3366e6e"
     },
     "tests/table.test.ts": {
       "role": "index",

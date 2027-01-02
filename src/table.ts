@@ -605,6 +605,9 @@ export const tableCellEditSync = EditorView.updateListener.of((u) => {
  * 注意不能让 TableWidget.eq 对内容差异返回 true：CodeMirror 假定 eq 成立的 widget
  * 可互换，会复用缓存里旧的 DOM（曾导致撤销后表格仍显示旧文本，点击才刷新）。
  */
+/** 单元格 DOM 上次渲染的文本：updateDOM 逐格增量，只重渲染文本变化的格 */
+export const cellRenderedText = new WeakMap<HTMLElement, string>();
+
 export function updateEditingTableDom(
   dom: HTMLElement,
   view: EditorView,
@@ -633,8 +636,12 @@ export function updateEditingTableDom(
       else cell.style.removeProperty("text-align");
       // 活动编辑格保持原样：里面的 contenteditable 节点、焦点与输入法合成不能被打断
       if (r === edit.row && c === edit.col) continue;
+      const text = (rows[r][c] ?? "").trim();
+      // 逐格增量：上次渲染文本未变的格直接跳过，每次击键只重渲染正在输入的那一格
+      if (cellRenderedText.get(cell) === text) continue;
       cell.replaceChildren();
-      renderTableInline(cell, (rows[r][c] ?? "").trim());
+      renderTableInline(cell, text);
+      cellRenderedText.set(cell, text);
       mountTableHandles(cell, view, tableEl, r, c);
     }
   }
