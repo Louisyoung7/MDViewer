@@ -733,6 +733,7 @@ export const editorTheme = EditorView.theme(
       transition: "opacity .12s",
       userSelect: "none",
       WebkitUserSelect: "none",
+      touchAction: "none",
     },
     ".cm-md-table-col-handle": {
       top: "-18px",
@@ -769,6 +770,18 @@ export const editorTheme = EditorView.theme(
       {
         opacity: "1",
       },
+    // 拖拽排序：编辑器内部分——握柄抓取态与拖拽源高亮（指示线与 body 全局禁选在 style.css）
+    ".cm-md-table-handle.is-dragging": {
+      opacity: "1",
+      cursor: "grabbing",
+    },
+    ".cm-md-table-handle.is-dragging .cm-md-table-grip": {
+      background: "var(--hover-bg)",
+      color: "var(--fg-strong)",
+    },
+    ".cm-md-table-dragging-src": {
+      opacity: ".45",
+    },
     ".cm-md-table code": {
       padding: "1px 4px",
       borderRadius: "3px",

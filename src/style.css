@@ -1203,6 +1203,37 @@ html[data-svg-invert="on"] {
 .cm-md-table-menu button.is-active .cm-md-table-menu-icon {
   color: var(--accent);
 }
+/* 移动类菜单项在边界处置灰（表头不可移 / 已到首尾行列） */
+.cm-md-table-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.cm-md-table-menu button:disabled:hover {
+  background-color: transparent;
+  color: var(--menu-fg);
+}
+/* 表格拖拽排序：指示线与拖拽期间的全局反馈（挂在 body 上，需全局样式） */
+body.cm-md-table-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+}
+.cm-md-table-drag-indicator {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  background: var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 6px var(--accent);
+}
+.cm-md-table-drag-row {
+  height: 3px;
+  margin-top: -1.5px;
+}
+.cm-md-table-drag-col {
+  width: 3px;
+  margin-left: -1.5px;
+}
 .cm-md-table-menu hr {
   border: 0;
   border-top: 1px solid var(--border-soft);

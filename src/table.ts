@@ -1164,6 +1164,10 @@ export type TableAction =
   | "row-below"
   | "col-left"
   | "col-right"
+  | "row-up"
+  | "row-down"
+  | "col-move-left"
+  | "col-move-right"
   | "row-delete"
   | "col-delete"
   | "align-left"
@@ -1227,6 +1231,46 @@ function replaceWholeTable(
   });
   lastCell = { from: model.from, row: targetRow, col: targetCol };
   view.focus();
+}
+
+/** 把数据行 from 移动到 to（0 = 表头，两者都必须是数据行索引）；单次 dispatch 进撤销历史 */
+function moveTableRow(
+  view: EditorView,
+  model: TableModel,
+  cells: string[][],
+  aligns: Align[],
+  from: number,
+  to: number,
+  keepCol: number,
+): boolean {
+  if (from === to || from < 1 || to < 1 || from >= cells.length || to >= cells.length) return false;
+  const [moved] = cells.splice(from, 1);
+  cells.splice(to, 0, moved ?? "");
+  replaceWholeTable(view, model, cells, aligns, to, Math.min(keepCol, cells[0].length - 1));
+  return true;
+}
+
+/** 把列 from 移动到 to，对齐信息（: 位置）跟随列一起移动；单次 dispatch 进撤销历史 */
+function moveTableColumn(
+  view: EditorView,
+  model: TableModel,
+  cells: string[][],
+  aligns: Align[],
+  row: number,
+  from: number,
+  to: number,
+): boolean {
+  if (from === to || from < 0 || to < 0) return false;
+  const columns = cells[0]?.length ?? 0;
+  if (from >= columns || to >= columns) return false;
+  for (const r of cells) {
+    const [moved] = r.splice(from, 1);
+    r.splice(to, 0, moved ?? "");
+  }
+  const [movedAlign] = aligns.splice(from, 1);
+  aligns.splice(to, 0, movedAlign ?? "left");
+  replaceWholeTable(view, model, cells, aligns, row, to);
+  return true;
 }
 
 /** 行/列握柄菜单指定的目标：按表格序号定位，避免编辑提交改变前面表格长度后偏移失效 */
@@ -1349,6 +1393,39 @@ export function runTableAction(
     return true;
   }
 
+  if (action === "row-up" || action === "row-down") {
+    if (row === 0 || (action === "row-up" && row === 1)) {
+      tableHost.notify?.("表头不能移动，请选择数据行");
+      return false;
+    }
+    if (action === "row-down" && row >= cells.length - 1) {
+      tableHost.notify?.("已经是最后一行");
+      return false;
+    }
+    return moveTableRow(
+      view,
+      model,
+      cells,
+      aligns,
+      row,
+      action === "row-up" ? row - 1 : row + 1,
+      col,
+    );
+  }
+
+  if (action === "col-move-left" || action === "col-move-right") {
+    const to = action === "col-move-left" ? col - 1 : col + 1;
+    if (to < 0) {
+      tableHost.notify?.("已经是第一列");
+      return false;
+    }
+    if (to > columns - 1) {
+      tableHost.notify?.("已经是最后一列");
+      return false;
+    }
+    return moveTableColumn(view, model, cells, aligns, row, col, to);
+  }
+
   // 对齐：循环切换或按指定值写入分隔行，单元格内容不变
   const nextAlign: Align =
     action === "align-left"
@@ -1408,8 +1485,8 @@ function createGrip(): HTMLElement {
 
 /**
  * 在渲染态单元格里挂上操作握柄：
- * - 表头行每个单元格挂列握柄（位于列上方，点击打开列菜单）
- * - 数据行首列挂行握柄（位于行左侧，点击打开行菜单）
+ * - 表头行每个单元格挂列握柄（位于列上方，点击打开列菜单，按住拖动整列排序）
+ * - 数据行首列挂行握柄（位于行左侧，点击打开行菜单，按住拖动整行排序）
  * 单元格进入就地编辑时会被替换掉，提交 / 取消后由调用方重新挂载。
  */
 export function mountTableHandles(
@@ -1426,10 +1503,19 @@ export function mountTableHandles(
   btn.className = `cm-md-table-handle cm-md-table-${kind}-handle`;
   btn.dataset.row = String(row);
   btn.dataset.col = String(col);
-  btn.title = kind === "col" ? "列操作" : "行操作";
+  btn.title = kind === "col" ? "列：点击菜单，按住拖动排序" : "行：点击菜单，按住拖动排序";
   btn.setAttribute("aria-label", btn.title);
   btn.appendChild(createGrip());
-  btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  // 拖拽消耗了本次手势时抑制紧随的 click，避免松手后又弹出菜单
+  let gestureConsumed = false;
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    startHandleGesture(view, tableEl, btn, kind, row, col, e, () => {
+      gestureConsumed = true;
+    });
+  });
   btn.addEventListener("mousedown", (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1437,6 +1523,10 @@ export function mountTableHandles(
   btn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (gestureConsumed) {
+      gestureConsumed = false;
+      return;
+    }
     openTableHandleMenu(view, tableEl, btn, kind, row, col);
   });
   cellEl.appendChild(btn);
@@ -1468,6 +1558,250 @@ export function openTableHandleMenu(
   openTableMenu(view, anchorEl, { kind, tableIndex, row, col });
 }
 
+/* ---------------- 握柄拖拽排序（按住拖动行/列，单击仍打开菜单） ---------------- */
+
+interface DragSession {
+  update: (x: number, y: number) => void;
+  finish: () => void;
+  cancel: () => void;
+}
+
+/** 移动超过该距离才算拖拽（否则视为点击打开菜单），Notion/Obsidian 的体感标准 */
+const DRAG_THRESHOLD = 4;
+/** 指针距可视区上下边缘小于该距离时自动滚屏 */
+const EDGE_SCROLL_MARGIN = 40;
+const EDGE_SCROLL_SPEED = 12;
+
+/**
+ * 握柄 pointerdown 后的手势状态机：
+ * 移动 < DRAG_THRESHOLD → 松手走 click 打开菜单；超过阈值 → 进入拖拽，Esc / pointercancel 取消。
+ */
+function startHandleGesture(
+  view: EditorView,
+  tableEl: HTMLElement,
+  btn: HTMLElement,
+  kind: "row" | "col",
+  row: number,
+  col: number,
+  start: { clientX: number; clientY: number },
+  onConsumed: () => void,
+): void {
+  const startX = start.clientX;
+  const startY = start.clientY;
+  let dragging = false;
+  let session: DragSession | null = null;
+
+  const endDrag = () => {
+    session?.cancel();
+    session = null;
+    dragging = false;
+    btn.classList.remove("is-dragging");
+    cleanup();
+  };
+  const cleanup = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
+    document.removeEventListener("keydown", onKey, true);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    endDrag();
+    view.focus();
+  };
+  const onMove = (e: PointerEvent) => {
+    if (!dragging) {
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD) return;
+      dragging = true;
+      onConsumed();
+      btn.classList.add("is-dragging");
+      const s = beginTableDrag(view, tableEl, kind, row, col);
+      session = s;
+      if (!s) {
+        endDrag();
+        return;
+      }
+    }
+    session?.update(e.clientX, e.clientY);
+  };
+  const onUp = () => {
+    const cur = session;
+    const wasDragging = dragging;
+    session = null;
+    dragging = false;
+    btn.classList.remove("is-dragging");
+    cleanup();
+    if (wasDragging && cur) cur.finish();
+    // 未拖动：不在这里处理，click 事件随后照常打开菜单
+  };
+  const onCancel = () => endDrag();
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onCancel);
+  document.addEventListener("keydown", onKey, true);
+}
+
+/**
+ * 开始一次行/列拖拽：先提交未写回的单元格编辑（可能重建 widget DOM，需重新定位表格），
+ * 然后进入纯视图层反馈——间隙指示线 + 拖拽源高亮，落点只在 finish 时经单次 dispatch 写入文档。
+ */
+function beginTableDrag(
+  view: EditorView,
+  tableEl: HTMLElement,
+  kind: "row" | "col",
+  row: number,
+  col: number,
+): DragSession | null {
+  closeTableMenu();
+  // 提交编辑可能重建 widget DOM：先按当前 DOM 定位表格序号，提交后再重新定位
+  const before = tablesOf(view.state);
+  let pos: number | null = null;
+  try {
+    const p = view.posAtDOM(tableEl);
+    if (typeof p === "number") pos = p;
+  } catch {
+    pos = null;
+  }
+  const tableIndex = pos != null ? before.findIndex((t) => pos! >= t.from && pos! <= t.to) : -1;
+  if (tableIndex < 0) return null;
+  commitActiveTableCell(view);
+  const model = tablesOf(view.state)[tableIndex];
+  const el = model
+    ? (findTableElByRange(view, model.from, model.to) as HTMLTableElement | null)
+    : null;
+  if (!model || !el) return null;
+
+  // 间隙指示线挂 body（缩放容器之外）+ fixed 视口坐标，与表格菜单同一套定位方案
+  const indicator = document.createElement("div");
+  indicator.className = `cm-md-table-drag-indicator cm-md-table-drag-${kind}`;
+  document.body.appendChild(indicator);
+
+  // 拖拽源整体高亮（整行 / 整列）
+  const srcCells: HTMLElement[] = [];
+  if (kind === "row") {
+    const tr = el.rows[row];
+    if (tr) {
+      tr.classList.add("cm-md-table-dragging-src");
+      srcCells.push(tr);
+    }
+  } else {
+    for (const tr of el.rows) {
+      const td = tr.cells[col];
+      if (td) {
+        td.classList.add("cm-md-table-dragging-src");
+        srcCells.push(td);
+      }
+    }
+  }
+  document.body.classList.add("cm-md-table-dragging");
+
+  const removeFeedback = () => {
+    indicator.remove();
+    for (const c of srcCells) c.classList.remove("cm-md-table-dragging-src");
+    document.body.classList.remove("cm-md-table-dragging");
+  };
+
+  let lastX = -1;
+  let lastY = -1;
+  // 插入间隙索引（以未移除被拖项的当前 DOM 计）；<0 表示尚无有效落点
+  let insertIndex = -1;
+  let rafId = 0;
+
+  const update = (x: number, y: number) => {
+    lastX = x;
+    lastY = y;
+    const rect = el.getBoundingClientRect();
+    if (kind === "row") {
+      const n = el.rows.length;
+      if (!n) return;
+      let i = 0;
+      for (let j = 0; j < n; j++) {
+        const r = el.rows[j].getBoundingClientRect();
+        if (y > r.top + r.height / 2) i = j + 1;
+      }
+      insertIndex = Math.min(Math.max(1, i), n);
+      const lineY =
+        insertIndex < n
+          ? el.rows[insertIndex].getBoundingClientRect().top
+          : el.rows[n - 1].getBoundingClientRect().bottom;
+      indicator.style.left = `${Math.round(rect.left)}px`;
+      indicator.style.width = `${Math.round(rect.width)}px`;
+      indicator.style.top = `${Math.round(lineY)}px`;
+    } else {
+      const headerRow = el.rows[0];
+      const n = headerRow?.cells.length ?? 0;
+      if (!n) return;
+      let i = 0;
+      for (let j = 0; j < n; j++) {
+        const c = headerRow.cells[j].getBoundingClientRect();
+        if (x > c.left + c.width / 2) i = j + 1;
+      }
+      insertIndex = Math.min(Math.max(0, i), n);
+      const lineX =
+        insertIndex < n
+          ? headerRow.cells[insertIndex].getBoundingClientRect().left
+          : headerRow.cells[n - 1].getBoundingClientRect().right;
+      indicator.style.top = `${Math.round(rect.top)}px`;
+      indicator.style.height = `${Math.round(rect.height)}px`;
+      indicator.style.left = `${Math.round(lineX)}px`;
+    }
+  };
+
+  // 指针停在可视区边缘时持续滚屏；滚动后表格 rect 变化，需重算指示线
+  const edgeScroll = () => {
+    if (lastY >= 0) {
+      const viewRect = view.scrollDOM.getBoundingClientRect();
+      let dy = 0;
+      if (lastY < viewRect.top + EDGE_SCROLL_MARGIN) dy = -EDGE_SCROLL_SPEED;
+      else if (lastY > viewRect.bottom - EDGE_SCROLL_MARGIN) dy = EDGE_SCROLL_SPEED;
+      if (dy) {
+        view.scrollDOM.scrollTop += dy;
+        update(lastX, lastY);
+      }
+    }
+    rafId = requestAnimationFrame(edgeScroll);
+  };
+  if (typeof requestAnimationFrame === "function") rafId = requestAnimationFrame(edgeScroll);
+  const stopEdgeScroll = () => {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+  };
+
+  return {
+    update,
+    finish: () => {
+      stopEdgeScroll();
+      removeFeedback();
+      const i = insertIndex;
+      if (i < 0) return;
+      const m = tablesOf(view.state)[tableIndex];
+      if (!m) return;
+      const columns = Math.max(1, m.columns);
+      const cells = m.rows.map((r) => {
+        const arr = r.cells.map((c) => c.text);
+        while (arr.length < columns) arr.push("");
+        return arr.length > columns ? arr.slice(0, columns) : arr;
+      });
+      const aligns: Align[] = Array.from({ length: columns }, (_, k) => m.aligns[k] ?? "left");
+      if (kind === "row") {
+        const k = Math.min(Math.max(1, i > row ? i - 1 : i), cells.length - 1);
+        if (k === row) return; // 拖回原位：不写文档、不进撤销历史
+        moveTableRow(view, m, cells, aligns, row, k, col);
+      } else {
+        const k = Math.min(Math.max(0, i > col ? i - 1 : i), columns - 1);
+        if (k === col) return;
+        moveTableColumn(view, m, cells, aligns, row, col, k);
+      }
+    },
+    cancel: () => {
+      stopEdgeScroll();
+      removeFeedback();
+    },
+  };
+}
+
 /* ---------------- 表格操作浮动菜单 ---------------- */
 
 interface ActiveMenu {
@@ -1488,7 +1822,14 @@ export interface TableMenuTarget extends TableActionTarget {
 
 type MenuEntry =
   | { divider: true }
-  | { divider?: false; action: TableAction; label: string; icon?: string; active?: boolean };
+  | {
+      divider?: false;
+      action: TableAction;
+      label: string;
+      icon?: string;
+      active?: boolean;
+      disabled?: boolean;
+    };
 
 const ICON_PATHS: Record<string, string[]> = {
   "col-left": ["M13 8H3", "M7 4 3 8l4 4"],
@@ -1540,12 +1881,23 @@ const GENERIC_MENU: MenuEntry[] = [
 function menuEntriesFor(
   target: TableMenuTarget | undefined,
   activeAlign: Align | null,
+  table: TableModel | null,
 ): MenuEntry[] {
   if (!target) return GENERIC_MENU;
   if (target.kind === "col") {
+    const columns = Math.max(1, table?.columns ?? 1);
     return [
       { action: "col-left", label: "在左边插入一列", icon: "col-left" },
       { action: "col-right", label: "在右边插入一列", icon: "col-right" },
+      { divider: true },
+      // 移动项与握柄拖拽共用同一套 move 命令，边界处置灰
+      { action: "col-move-left", label: "左移一列", icon: "col-left", disabled: target.col <= 0 },
+      {
+        action: "col-move-right",
+        label: "右移一列",
+        icon: "col-right",
+        disabled: target.col >= columns - 1,
+      },
       { action: "col-delete", label: "删除列", icon: "trash" },
       { divider: true },
       { action: "align-left", label: "居左", icon: "align-left", active: activeAlign === "left" },
@@ -1563,9 +1915,19 @@ function menuEntriesFor(
       },
     ];
   }
+  const rows = table?.rows.length ?? 0;
   return [
     { action: "row-above", label: "在上方插入一行", icon: "row-above" },
     { action: "row-below", label: "在下方插入一行", icon: "row-below" },
+    { divider: true },
+    // 表头（row 0）不可移动，第一个数据行（row 1）不能再上移
+    { action: "row-up", label: "上移一行", icon: "row-above", disabled: target.row <= 1 },
+    {
+      action: "row-down",
+      label: "下移一行",
+      icon: "row-below",
+      disabled: target.row >= rows - 1,
+    },
     { action: "row-delete", label: "删除行", icon: "trash" },
   ];
 }
@@ -1587,8 +1949,9 @@ export function openTableMenu(
   commitActiveTableCell(view);
 
   let activeAlign: Align | null = null;
+  let table: TableModel | null = null;
   if (target) {
-    const table = tablesOf(view.state)[target.tableIndex];
+    table = tablesOf(view.state)[target.tableIndex] ?? null;
     if (!table) return;
     if (target.kind === "col") activeAlign = table.aligns[target.col] ?? "left";
   }
@@ -1603,7 +1966,7 @@ export function openTableMenu(
     title.textContent = "表格操作（先点一个单元格）";
     el.appendChild(title);
   }
-  for (const entry of menuEntriesFor(target, activeAlign)) {
+  for (const entry of menuEntriesFor(target, activeAlign, table)) {
     if (entry.divider) {
       el.appendChild(document.createElement("hr"));
       continue;
@@ -1614,6 +1977,10 @@ export function openTableMenu(
     if (entry.active) {
       btn.classList.add("is-active");
       btn.dataset.active = "true";
+    }
+    if (entry.disabled) {
+      btn.disabled = true;
+      btn.classList.add("is-disabled");
     }
     if (entry.icon) btn.appendChild(createMenuIcon(entry.icon));
     btn.appendChild(document.createTextNode(entry.label));
