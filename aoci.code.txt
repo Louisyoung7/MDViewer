@@ -6,7 +6,7 @@
 AGENTS.md[SZ4S]: F:规定本仓库的 AOCI 认知维护工作流 | R:- | A:aoci_rules,aoci_overview,aoci_maintain,aoci_update_entry | S:aoci:begin 与 aoci:end 之间的内容由 AOCI 工具维护，手工改写会被覆盖
 LICENSE[SZ2T]: F:MIT 许可证全文 | R:code:package.json,code:extension/LICENSE | A:- | S:-
 README.md[SG7L]: F:项目总览、安装使用、开发验证与 AOCI 认知层接入指南 | R:code:package.json,code:extension/package.json,code:ROADMAP.md | A:npm run dev,npm test,npm run build:all,npm run package:extension,npm run check:versions | S:发版说明须用 scripts/release-notes.mjs 只提取当前版本段落，整份 CHANGELOG 传给 gh release 会把历史版本写进 Release；AOCI 宿主配置引用 PATH 上的 aoci 并省略 --repo，靠当前目录向上定位仓库根，换机器与换系统都无需改写；doctor 的命令名绑定警告是跨机器共享的取舍
-ROADMAP.md[SZ4M]: F:路线图与块操作手柄设计方案 | R:code:extension/CHANGELOG.md,code:README.md | A:- | S:文中实测基线（E2E 308 条、单测 172 条）与提交记录绑定具体版本；B1 首屏瘦身目标已按实测重定，language-data 静态注册表只值约 31 kB；表格拖拽排序已落地，FLIP 落位动画列为 D1 延后
+ROADMAP.md[SZ4M]: F:路线图与块操作手柄设计方案 | R:code:extension/CHANGELOG.md,code:README.md | A:- | S:当前版本 0.5.0；实测基线（E2E 308 条、单测 172 条/20 文件）与提交记录绑定具体版本；B1 首屏瘦身目标已按实测重定，language-data 静态注册表只值约 31 kB；表格拖拽排序已落地，FLIP 落位动画列为 D1 延后
 biome.json[FQ5T]: F:Biome 格式化与 lint 规则配置 | R:code:.gitattributes | A:files.includes,formatter,javascript.formatter,linter | S:受检范围与 .gitattributes 的 LF 检出规则必须一致，否则 Windows 上 lint 整片报红并中断 npm test；noImportantStyles/useIndexOf/noDescendingSpecificity/noNonNullAssertion/useTemplate/noFocusedTests 等 recommended 规则被显式关闭
 index.html[EU6M]: F:独立 Web 应用的页面骨架与工具条 | R:code:src/main.ts,code:src/style.css | A:btn-outline,btn-reset,btn-open,btn-save,btn-layout,btn-export | S:顶栏按钮靠 id 挂载，src/main.ts 与 scripts/verify-*.mjs 的 E2E 断言直接依赖这些 id；data-format 按钮名决定触发的格式命令；大纲分隔条范围 160 到 640px，双击恢复 288px
 package.json[FV7T]: F:根工程脚本与依赖清单 | R:code:extension/package.json,code:.github/workflows/ci.yml,code:vitest.config.ts | A:npm test,npm run verify,npm run build:all,npm run package:extension,npm run check:versions,npm run version:set | S:根与 extension/package.json 的 version 必须一致，npm run check:versions 校验；package:extension 会先删除 extension/ 下旧 .vsix 再执行 vsce package
@@ -20,7 +20,7 @@ ci.yml[OQ7T]: F:在 push 与 PR 上校验、构建并上传 VSIX | R:code:packag
 
 ===/<repository>/extension/===
 .vscodeignore[OV2T]: F:排除 VSIX 打包不需要的源文件 | R:code:extension/package.json | A:- | S:打包时排除 src/ 与 tests/，扩展实际只带 dist/ 与 media/
-CHANGELOG.md[SV5S]: F:扩展版本更新日志 | R:code:extension/package.json,code:package.json | A:- | S:发布说明只能取当前版本段落；版本号需与根 package.json 同步，npm run check:versions 校验两处一致
+CHANGELOG.md[SV5S]: F:扩展版本更新日志 | R:code:extension/package.json,code:package.json | A:- | S:发布说明只能取当前版本段落；版本号需与根 package.json 同步，npm run check:versions 校验两处一致；0.5.0 段记录表格拖拽排序与表格专项修复
 LICENSE[SZ2T]: F:扩展包随 VSIX 分发的 MIT 许可证 | R:code:LICENSE,code:extension/package.json | A:- | S:-
 README.md[SZ4T]: F:VS Code 扩展的用户说明 | R:code:extension/package.json,code:README.md | A:mdviewer.defaultMode,mdviewer.defaultWidthMode,mdviewer.editorWidth,mdviewer.editorAlign,mdviewer.imageSaveDir,mdviewer.codeLineNumbers | S:设置项实际以 extension/package.json 的 contributes.configuration 为准，该处有 7 项，README 表格只列 6 项，缺 mdviewer.darkInvertSvg
 package.json[FV7S]: F:VS Code 扩展清单（命令、菜单、配置项） | R:code:extension/src/extension.ts,code:extension/src/markdownEditorProvider.ts | A:mdviewer.markdownEditor,mdviewer.openWith,mdviewer.openSource,mdviewer.setAsDefault,mdviewer.restoreDefaultEditor | S:扩展 version 必须与根 package.json 一致，npm run check:versions 校验；main 指向 ./dist/extension.js，打包前必须先 npm run build:all

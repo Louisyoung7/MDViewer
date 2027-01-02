@@ -1,6 +1,6 @@
 # MDViewer 路线图与块交互设计
 
-> 当前版本：`0.4.0` · 文档更新：2027-01-01
+> 当前版本：`0.5.0` · 文档更新：2027-01-02
 > 状态：`[x]` 已完成 · `[~]` 进行中 · `[ ]` 待做 · `[—]` 已移出范围
 > 本文档分两部分：**路线图**（第一、二、四节）与 **块操作手柄设计方案**（第三节，借鉴飞书块级交互）。
 > 每完成一项：补齐对应 `scripts/verify-*.mjs` / `tests/*.test.ts` 用例 → 跑全量验证 → 更新第六节提交记录。
@@ -36,13 +36,13 @@
 - 主题、排版跟随 VS Code（`editor.*` 含 `[markdown]` 覆盖，热更新）；独立 Web 跟随系统明暗
 - 双向增量同步（串行 `editQueue`）、撤销历史隔离与宿主原生撤销转发 CM 单一历史栈、多编辑器广播、外部改写 / 写盘兜底刷新
 - 配置项：`mdviewer.defaultMode`、`mdviewer.defaultWidthMode`、`mdviewer.editorWidth`、`mdviewer.editorAlign`、`mdviewer.imageSaveDir`、`mdviewer.codeLineNumbers`、`mdviewer.darkInvertSvg`（共 7 项，与 `extension/package.json` 一致）
-- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.3.0 为当前 Latest）
+- 发布：`npm run package:extension` 打包 `.vsix`，GitHub Release 流程（0.5.0 为当前 Latest）
 
 ### 质量与工程（0.3.0 实测基线）
 
 - Biome lint + 两侧 `tsc --noEmit` + Vitest 单测 + Playwright E2E（`verify-ui / layout / resize / outline / svg / vscode-webview / extension`）+ `bench.mjs` 基准
 - **Lint（Biome）**：全绿（Windows / ubuntu 一致）——`.gitattributes` 已把 Biome 受检范围（`*.ts` / `*.mjs` / `*.css` / `*.json`）固定为 LF 检出，与 Biome 默认的 LF 格式化对齐
-- **单测**：18 个测试文件 / 149 条用例，全绿
+- **单测**：20 个测试文件 / 172 条用例，全绿
 - **E2E**：7 个脚本共 **308 条断言全绿**（ui 85 / layout 27 / resize 16 / outline 14 / svg 9 / vscode-webview 75 / extension 82）；路径断言已改为与分隔符无关的比较，光标持久化偶发项已修复（见 A5）
 - `.workbuddy/` 已列入 `.gitignore`（仅本地留存），对外记录以 `extension/CHANGELOG.md` 与 git log 为准
 
@@ -294,13 +294,14 @@
 
 ## 六、版本与提交记录
 
-### 0.4.0 后续 · 表格专项（2027-01-02）
+### 0.5.0（表格专项，2027-01-02）
 
 - `f8ac222` 修复表格重扫门控（逐字输入 / 前一行补表头 / 无首管道粘贴）、多表 Tab 换格错位、编辑框内 mousedown 光标定位
 - `f562c97` 行列数不齐的表格按全表最大列数补空 `<td>` 渲染
 - `7822b70` `tableField` 增量重扫与单元格逐格渲染缓存
 - `a69e935` 行 / 列握柄拖拽排序（4px 阈值分流、间隙指示线、Esc 取消、边缘滚屏）与菜单移动兜底项；FLIP 落位动画列为 D1 延后
-- 本文档同步表格现状与 D1；单测基线由 149 条增至 172 条
+- `5e912a8` / `1bbc32f` 同步表格拖拽现状并将 FLIP 落位动画列为 D1 延后项，补第六节提交记录
+- 文档对齐 0.5.0：单测基线由 149 条增至 172 条（20 个测试文件），E2E 基线维持 308 条，本轮未新增 verify 断言
 
 ### 0.4.0
 
