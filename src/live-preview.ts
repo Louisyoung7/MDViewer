@@ -395,20 +395,23 @@ class TableWidget extends WidgetType {
 
     const table = document.createElement("table");
     table.className = "cm-md-table";
+    // 列数以全表最大值为准（与 parseTableModel.columns 一致）：
+    // 缺格的行补空 <td>（GFM 规范），否则缺格行整行视觉错位
+    const colCount = this.rows.reduce((n, r) => Math.max(n, r.length), 0);
     this.rows.forEach((cells, ri) => {
       const tr = document.createElement("tr");
-      cells.forEach((cell, ci) => {
+      for (let ci = 0; ci < colCount; ci++) {
         const el = document.createElement(ri === 0 ? "th" : "td");
         // tableClickHandler 用行列索引把点击映射到源码单元格
         el.dataset.row = String(ri);
         el.dataset.col = String(ci);
-        renderTableInline(el, cell.trim());
+        renderTableInline(el, (cells[ci] ?? "").trim());
         // 悬停表头 / 行首出现的握柄：点击直接打开该列 / 该行的操作菜单
         mountTableHandles(el, view, table, ri, ci);
         const align = this.aligns[ci];
         if (align) el.style.textAlign = align;
         tr.appendChild(el);
-      });
+      }
       table.appendChild(tr);
     });
     wrap.appendChild(table);

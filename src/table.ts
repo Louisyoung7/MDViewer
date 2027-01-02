@@ -621,11 +621,12 @@ export function updateEditingTableDom(
   if (cols !== edit.shapeCols) return false;
   for (let r = 0; r < rows.length; r++) {
     const tr = tableEl.rows[r];
-    if (!tr || tr.cells.length !== rows[r].length) return false;
+    // toDOM 按全表最大列数补齐空格，DOM 每行的 cells 数应恒等于 cols
+    if (!tr || tr.cells.length !== cols) return false;
   }
   for (let r = 0; r < rows.length; r++) {
     const tr = tableEl.rows[r];
-    for (let c = 0; c < rows[r].length; c++) {
+    for (let c = 0; c < cols; c++) {
       const cell = tr.cells[c] as HTMLElement;
       const align = aligns[c];
       if (align) cell.style.textAlign = align;
@@ -633,7 +634,7 @@ export function updateEditingTableDom(
       // 活动编辑格保持原样：里面的 contenteditable 节点、焦点与输入法合成不能被打断
       if (r === edit.row && c === edit.col) continue;
       cell.replaceChildren();
-      renderTableInline(cell, rows[r][c].trim());
+      renderTableInline(cell, (rows[r][c] ?? "").trim());
       mountTableHandles(cell, view, tableEl, r, c);
     }
   }
